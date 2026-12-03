@@ -12,7 +12,7 @@
 
 ## 内容由 Pomelo 编辑
 
-- 网站没有内容后台。内容在站主的本地应用 Pomelo（「呦呦漫游」，`~/Documents/GitHub/pomelo`）里编辑和发布：它直接读写 `src/content/`、`src/data/`（词表、外部链接、当下状态、About 图片、资源登记）和 `public/`；发布时先跑 `npm run qa`，再把全部改动提交并推到 `main`。
+- 网站没有内容后台。内容在站主的本地应用 Pomelo（「呦呦漫游」，`~/Documents/Forge/pomelo`）里编辑和发布：它直接读写 `src/content/`、`src/data/`（词表、外部链接、当下状态、About 图片、资源登记）和 `public/`；发布时先跑 `npm run qa`，再把全部改动提交并推到 `main`。
 - **改内容格式前先问站主**：`content.config.ts` 的字段、`src/data/` 里 JSON 的结构、资源登记的格式、内容与上传文件的位置和命名，Pomelo 都照着读写，改了它要跟着改。
 
 ## 开发与验证
