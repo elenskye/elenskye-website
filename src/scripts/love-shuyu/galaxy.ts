@@ -4,7 +4,7 @@
 // 低频噪声在带上挖出暗星云缝隙。带脊暖金、带缘青绿。
 // 开场：顶点着色器在「混沌位」与「目标位」之间按 uAssemble 插值。
 // 可读性：顶点着色器按屏幕空间椭圆遮罩压暗，不用整层暗场。
-// 常驻动态（Phase 18-4）：相机微浮 + 逐粒子缓churn（「呼吸」），
+// 常驻动态：相机微浮 + 逐粒子缓churn（「呼吸」），
 // 以及沿 s 从带首传向尽头的双瓣亮度波（「心跳」）。两者都归零于减弱动效。
 
 import * as THREE from 'three';
@@ -14,17 +14,16 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
 import {
-  CAMERA_FOV,
   FINAL_STAR_S,
-  NODE_S_END,
+  TAIL_START_S,
+  bandForViewport,
   bandPoint,
   bandTangent,
   cameraYAt,
-  desktopBand,
-  portraitBand,
   type BandConfig,
 } from './band';
-import { TAU, clamp, mulberry32, reduceMotion } from './dom';
+import { createSkyCamera } from './camera';
+import { TAU, clamp, mulberry32, onReduceMotionChange, reduceMotion } from './dom';
 
 const MAX_MASKS = 2;
 
@@ -74,12 +73,9 @@ const PULSE = {
   fadeOutS: 0.09,
 };
 
-/**
- * 最后一个节点之后，银河由「带」逐渐归束成三股细流，并在生日入口中心消散。
- * 起点略晚于 NODE_S_END，保证最后一个时间节点附近的既定构图不受影响。
- */
+/** 最后一个节点之后，银河由「带」逐渐归束成三股细流，并在生日入口中心消散。 */
 const TAIL = {
-  startS: NODE_S_END + 0.006,
+  startS: TAIL_START_S,
   fadeLength: 0.016,
   minWidth: 0.06,
   depthScale: 0.12,
@@ -246,11 +242,16 @@ export interface GalaxyController {
   /** 重播开场聚拢；resolve 时表示已经收拢完成，可以解锁滚动。 */
   replayIntro: () => Promise<void>;
   /** 把曲线上的 s 投影成 CSS 像素坐标，供时间线节点定位。 */
-  project: (s: number) => { x: number; y: number; depth: number; onScreen: boolean };
+  project: (s: number) => { x: number; y: number; onScreen: boolean };
+  /** 当前视口档位用的曲线。 */
+  band: () => BandConfig;
   /** 当前心跳波头所在的 s；静默段与减弱动效下返回 -1。 */
   pulseS: () => number;
+  /** 主页面在眼前。后台、丢上下文、减弱动效时循环自己停，条件恢复后自己接上。 */
   start: () => void;
   stop: () => void;
+  /** 滚动之外的变化（开关卡片）之后调用：没有渲染循环时补画一帧，有循环时什么都不做。 */
+  refresh: () => void;
   /** 开场聚拢完成时 resolve；减弱动效下立即 resolve。 */
   ready: Promise<void>;
 }
@@ -416,10 +417,33 @@ const createStarfield = (count: number, config: BandConfig) => {
   return geometry;
 };
 
-/** 穿越峰值时相机走完到星门距离的比例。留出余量，相机不穿过星门。 */
-const GATE_REACH = 0.9;
 /** 穿越峰值时的 bloom 强度；常态为 0.3。 */
 const WARP_BLOOM = 1.35;
+
+/** 随视口换档的粒子参数。窄屏减半粒子、压低像素比上限。 */
+const layoutForViewport = () => {
+  const compact = window.innerWidth < 720;
+  return {
+    band: bandForViewport(),
+    bandCount: compact ? 95_000 : 190_000,
+    starCount: compact ? 1_400 : 2_400,
+    maxPixelRatio: compact ? 1.5 : 1.75,
+  };
+};
+
+type GalaxyLayout = ReturnType<typeof layoutForViewport>;
+
+const createGeometries = ({ band, bandCount, starCount }: GalaxyLayout) => [
+  createBandGeometry(bandCount, band),
+  // 独立追加带首外延，主银河仍使用原来的 seed 与 s∈[0,1]，因此它的粒子
+  // 位置、颜色和暗缝逐项保持不变；新段与 s∈[0,0.025] 少量重叠以藏住接缝。
+  createBandGeometry(Math.round(bandCount * LEAD_EXTENSION.density), band, {
+    startS: LEAD_EXTENSION.startS,
+    endS: LEAD_EXTENSION.endS,
+    seed: 0x7a1809,
+  }),
+  createStarfield(starCount, band),
+];
 
 export const createGalaxy = (
   canvas: HTMLCanvasElement,
@@ -444,12 +468,8 @@ export const createGalaxy = (
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x03050c);
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
-
-  const isPortrait = window.innerHeight > window.innerWidth * 1.1;
-  const isCompact = window.innerWidth < 720;
-  const config = isPortrait ? portraitBand : desktopBand;
-  const bandCount = isCompact ? 95_000 : 190_000;
+  const view = createSkyCamera();
+  let layout = layoutForViewport();
 
   const uniforms = {
     uTime: { value: 0 },
@@ -477,30 +497,16 @@ export const createGalaxy = (
     depthTest: false,
   });
 
-  const bandPoints = new THREE.Points(createBandGeometry(bandCount, config), material);
-  bandPoints.frustumCulled = false;
-  scene.add(bandPoints);
-
-  // 独立追加带首外延，主银河仍使用原来的 seed 与 s∈[0,1]，因此它的粒子
-  // 位置、颜色和暗缝逐项保持不变；新段与 s∈[0,0.025] 少量重叠以藏住接缝。
-  const leadCount = Math.round(bandCount * LEAD_EXTENSION.density);
-  const leadPoints = new THREE.Points(
-    createBandGeometry(leadCount, config, {
-      startS: LEAD_EXTENSION.startS,
-      endS: LEAD_EXTENSION.endS,
-      seed: 0x7a1809,
-    }),
-    material,
-  );
-  leadPoints.frustumCulled = false;
-  scene.add(leadPoints);
-
-  const starfield = new THREE.Points(createStarfield(isCompact ? 1_400 : 2_400, config), material);
-  starfield.frustumCulled = false;
-  scene.add(starfield);
+  const clouds = createGeometries(layout).map((geometry) => {
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+    scene.add(points);
+    return points;
+  });
+  const starfield = clouds[2];
 
   const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new RenderPass(scene, view.camera));
   // Bloom 大幅调弱：只让最亮星点泛光，带体主色不得发白。
   const bloom = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
@@ -515,95 +521,81 @@ export const createGalaxy = (
 
   let scrollProgress = 0;
   let animationFrame = 0;
-  let lastTime = 0;
   let introStart = 0;
+  let introGuard = 0;
   let driftSeconds = 0;
-  let drawing = false;
+  let warp = 0;
+  let wanted = false;
+  let contextLost = false;
   let pulseStart = 0;
   let pulseArrived = false;
   let currentPulseS = -1;
-  let assemble = reduceMotion.matches ? 1 : 0;
-  // 开场聚拢可以重播（从祝福页回来时），所以 resolver 是可替换的：
-  // 每次重播换一个新的 promise，旧的那个早已 resolve，互不干扰。
-  let resolveReady: () => void = () => {};
+  let assemble = 0;
+
+  /** 收拢完成：放行等在这一轮开场上的人。每轮各有一个，重播时换新。 */
+  let settleIntro: () => void = () => {};
   const armIntro = () =>
     new Promise<void>((resolve) => {
-      resolveReady = resolve;
+      settleIntro = () => {
+        window.clearTimeout(introGuard);
+        assemble = 1;
+        resolve();
+      };
     });
   const ready = armIntro();
 
-  if (reduceMotion.matches) {
-    resolveReady();
-  } else {
-    // 兜底：rAF 在后台标签页会被节流甚至停掉。开场若只靠帧循环推进，
-    // 用户切走再切回就会卡在锁定滚动的状态里。墙钟到点必须放行。
-    window.setTimeout(() => {
-      assemble = 1;
-      resolveReady();
-    }, ASSEMBLE_MS + 900);
-  }
+  const beginIntro = () => {
+    introStart = performance.now();
+    // rAF 在后台标签页会停。开场锁着滚动，墙钟到点必须放行。
+    introGuard = window.setTimeout(settleIntro, ASSEMBLE_MS + 320);
+  };
 
-  // 星门的世界坐标：相机穿越时朝它推进，着色器也以它为扩张轴心。
-  const gate = bandPoint(FINAL_STAR_S, config);
-  uniforms.uWarpCenter.value.set(gate.x, gate.y, gate.z);
-  let warp = 0;
+  if (reduceMotion.matches) settleIntro();
 
   const placeCamera = () => {
-    const baseY = cameraYAt(scrollProgress);
     // 微浮只做平移、不做旋转：视线保持平行于 -Z，
     // 近处的带体因此比远景星场位移更多，分层是自然透视的结果。
     // 三项都用无相位偏移的 sin：t = 0 时位移严格为 0，
     // 首帧构图与减弱动效下的静止帧因此与既定基线完全一致。
-    const driftX =
-      Math.sin(driftSeconds * DRIFT.wxMajor) * DRIFT.xMajor +
-      Math.sin(driftSeconds * DRIFT.wxMinor) * DRIFT.xMinor;
-    const driftY = Math.sin(driftSeconds * DRIFT.wy) * DRIFT.y;
-
-    let x = driftX;
-    let y = baseY + driftY;
-    let z = 0;
-    if (warp > 0) {
-      // 三次缓入：起步几乎不动，末段最快，读作朝星门加速推进。
-      // GATE_REACH < 1，相机停在星门前方，不会穿过去看见带体背面。
-      const eased = warp * warp * warp;
-      const reach = eased * GATE_REACH;
-      x += (gate.x - x) * reach;
-      y += (gate.y - y) * reach;
-      z += (gate.z - z) * reach;
-    }
-
-    camera.position.set(x, y, z);
-    // 视线始终平行于 -Z：穿越是纯推进，不带转向，否则画面会甩。
-    camera.lookAt(x, y, z - 1);
-    camera.updateMatrixWorld();
+    view.place(scrollProgress, warp, {
+      x:
+        Math.sin(driftSeconds * DRIFT.wxMajor) * DRIFT.xMajor +
+        Math.sin(driftSeconds * DRIFT.wxMinor) * DRIFT.xMinor,
+      y: Math.sin(driftSeconds * DRIFT.wy) * DRIFT.y,
+    });
     // 星场跟随相机做 8% 视差，读起来像不动的远天。
     // 只跟基准 Y，不跟微浮量——跟了就没有视差了。
-    starfield.position.y = baseY * 0.92;
+    starfield.position.y = cameraYAt(scrollProgress) * 0.92;
   };
 
   const resize = () => {
+    const next = layoutForViewport();
+    // 曲线或粒子数变了才重建；seed 固定，结果与同尺寸冷启动逐项一致。
+    if (next.band !== layout.band || next.bandCount !== layout.bandCount) {
+      layout = next;
+      createGeometries(layout).forEach((geometry, index) => {
+        clouds[index].geometry.dispose();
+        clouds[index].geometry = geometry;
+      });
+    }
+
     const width = window.innerWidth;
     const height = window.innerHeight;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, isCompact ? 1.5 : 1.75);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, layout.maxPixelRatio);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
     composer.setPixelRatio(pixelRatio);
     composer.setSize(width, height);
-    camera.aspect = width / Math.max(1, height);
-    camera.updateProjectionMatrix();
+    view.resize();
+    // 星门的世界坐标：着色器以它为扩张轴心。
+    const gate = view.gate();
+    uniforms.uWarpCenter.value.set(gate.x, gate.y, gate.z);
     uniforms.uPixelRatio.value = pixelRatio;
-    uniforms.uAspect.value = camera.aspect;
+    uniforms.uAspect.value = view.camera.aspect;
     placeCamera();
   };
 
   const draw = (time: number) => {
-    // 重入保护。减弱动效下 setMasks() 会直接 draw()，而 draw() 要回调 onSync()
-    // 同步 DOM，onSync 又会算出新遮罩再调 setMasks——没有这道闸就是无限递归
-    // （只有 prefers-reduced-motion 用户会踩到，实测 Maximum call stack size exceeded）。
-    // 挡掉内层调用即可：外层 draw 会在 onSync 返回后带着新遮罩渲染。
-    if (drawing) return;
-    drawing = true;
-
     // 每帧现读，减弱动效在会话中途被打开也能立刻静止（不只在初始化时判一次）。
     const still = reduceMotion.matches;
     if (still) {
@@ -617,8 +609,6 @@ export const createGalaxy = (
     placeCamera();
     options.onSync?.();
     composer.render(0);
-
-    drawing = false;
   };
 
   /** 常驻动态的推进。与开场一样按墙钟走，被节流后不会积欠。 */
@@ -658,12 +648,11 @@ export const createGalaxy = (
 
   const loop = (timestamp: number) => {
     const time = timestamp * 0.001;
-    lastTime = timestamp;
 
     if (assemble < 1) {
       // 按墙钟推进，不累加逐帧 delta：掉帧或被节流时进度依然按真实时间走完。
       assemble = clamp((timestamp - introStart) / ASSEMBLE_MS, 0, 1);
-      if (assemble >= 1) resolveReady();
+      if (assemble >= 1) settleIntro();
     }
 
     advanceAmbient(timestamp, time);
@@ -671,42 +660,41 @@ export const createGalaxy = (
     animationFrame = window.requestAnimationFrame(loop);
   };
 
-  const stop = () => {
+  /** 循环跑不跑只在这里决定，任何一个条件变了都重走一遍。 */
+  const refresh = () => {
     window.cancelAnimationFrame(animationFrame);
     animationFrame = 0;
-  };
-
-  const start = () => {
-    stop();
+    if (!wanted || contextLost || document.hidden) return;
     if (reduceMotion.matches) {
-      assemble = 1;
+      settleIntro();
       draw(0);
       return;
     }
-    lastTime = performance.now();
-    if (!introStart) introStart = lastTime;
     animationFrame = window.requestAnimationFrame(loop);
   };
 
-  const projection = new THREE.Vector3();
-  const project = (s: number) => {
-    const point = bandPoint(s, config);
-    projection.set(point.x, point.y, point.z).project(camera);
-    return {
-      x: (projection.x * 0.5 + 0.5) * window.innerWidth,
-      y: (-projection.y * 0.5 + 0.5) * window.innerHeight,
-      depth: projection.z,
-      onScreen: Math.abs(projection.x) <= 1.35 && Math.abs(projection.y) <= 1.35,
-    };
+  const start = () => {
+    wanted = true;
+    if (assemble < 1 && !introStart) beginIntro();
+    refresh();
+  };
+
+  const stop = () => {
+    wanted = false;
+    refresh();
   };
 
   const setScroll = (progress: number) => {
     scrollProgress = clamp(progress, 0, 1);
+    // 减弱动效没有渲染循环，滚一次画一帧；draw 里已含相机就位与 DOM 同步。
+    if (reduceMotion.matches && wanted) {
+      draw(0);
+      return;
+    }
     placeCamera();
     // DOM 节点位置立刻跟上，不等渲染循环：rAF 在后台标签页会被节流甚至停掉，
     // 只靠帧循环同步的话，节点会与滚动脱节。相机已就位，投影与下一帧一致。
     options.onSync?.();
-    if (reduceMotion.matches) draw(0);
   };
 
   /**
@@ -726,20 +714,11 @@ export const createGalaxy = (
    * 落点也就是主界面最开始的状态。
    */
   const replayIntro = () => {
-    if (reduceMotion.matches) {
-      assemble = 1;
-      return Promise.resolve();
-    }
+    settleIntro();
+    if (reduceMotion.matches) return Promise.resolve();
     assemble = 0;
-    introStart = performance.now();
     const done = armIntro();
-    const settle = resolveReady;
-    // 与首次开场同一条兜底：rAF 被节流甚至停掉时，墙钟到点也必须放行，
-    // 否则锁着的滚动永远解不开。
-    window.setTimeout(() => {
-      assemble = 1;
-      settle();
-    }, ASSEMBLE_MS + 900);
+    beginIntro();
     return done;
   };
 
@@ -762,19 +741,22 @@ export const createGalaxy = (
       );
       uniforms.uMaskStrength.value[i] = mask.strength;
     }
-    if (reduceMotion.matches) draw(0);
   };
 
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
-    stop();
+    contextLost = true;
+    refresh();
     document.documentElement.classList.add('webgl-fallback');
   });
   canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
     document.documentElement.classList.remove('webgl-fallback');
     resize();
-    start();
+    refresh();
   });
+  document.addEventListener('visibilitychange', refresh);
+  onReduceMotionChange(refresh);
 
   // 首帧之前必须先定好尺寸，否则会出现只渲染局部的画面。
   resize();
@@ -785,10 +767,44 @@ export const createGalaxy = (
     setMasks,
     setWarp,
     replayIntro,
-    project,
+    project: view.project,
+    band: view.band,
     pulseS: () => currentPulseS,
     start,
     stop,
+    refresh: () => {
+      if (reduceMotion.matches) refresh();
+    },
     ready,
+  };
+};
+
+/** WebGL 起不来时的替身：不画银河，但相机照走，节点、星门与滚动都正常。 */
+export const createStaticGalaxy = (onSync: () => void): GalaxyController => {
+  const view = createSkyCamera();
+  let scrollProgress = 0;
+  const resize = () => {
+    view.resize();
+    view.place(scrollProgress);
+  };
+  resize();
+
+  return {
+    resize,
+    setScroll: (progress) => {
+      scrollProgress = clamp(progress, 0, 1);
+      view.place(scrollProgress);
+      onSync();
+    },
+    setMasks: () => {},
+    setWarp: () => {},
+    replayIntro: () => Promise.resolve(),
+    project: view.project,
+    band: view.band,
+    pulseS: () => -1,
+    start: () => {},
+    stop: () => {},
+    refresh: onSync,
+    ready: Promise.resolve(),
   };
 };

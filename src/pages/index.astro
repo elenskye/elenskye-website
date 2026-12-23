@@ -4,13 +4,10 @@ import PageShell from '../components/PageShell.astro';
 import WanderWall from '../components/WanderWall.astro';
 import { getCollection } from 'astro:content';
 import { pageCopy } from '../data/site';
-import { getCategoryCounts, getUniqueWanderCount, toWanderCards } from '../lib/wander';
+import { toWanderCards } from '../lib/wander';
 
 const page = pageCopy.zh.wander;
-const wanderEntries = await getCollection('wander');
-const wanderCards = toWanderCards(wanderEntries, 'zh');
-const wanderCount = getUniqueWanderCount(wanderEntries);
-const categoryCounts = getCategoryCounts(wanderEntries);
+const cards = toWanderCards(await getCollection('wander'), 'zh');
 ---
 
 <BaseLayout
@@ -19,7 +16,7 @@ const categoryCounts = getCategoryCounts(wanderEntries);
   locale="zh"
   pageKey="wander"
 >
-  <PageShell eyebrow={page.eyebrow} title={page.title} description={page.description} variant="wide" count={wanderCount} countLabel={`呦呦漫游目前收纳 ${wanderCount} 篇内容`}>
-    <WanderWall cards={wanderCards} emptyText="这里很快会放入项目、文章、画作和笔记。" locale="zh" categoryCounts={categoryCounts} />
+  <PageShell eyebrow={page.eyebrow} title={page.title} description={page.description} variant="wide" count={cards.length} countLabel={`呦呦漫游目前收纳 ${cards.length} 篇内容`}>
+    <WanderWall cards={cards} emptyText="这里很快会放入项目、文章、画作和笔记。" locale="zh" />
   </PageShell>
 </BaseLayout>

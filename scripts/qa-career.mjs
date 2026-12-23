@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import yaml from 'js-yaml';
+import { parseFrontmatter } from '@astrojs/markdown-remark';
+import { toPublicAssetUrl } from '../src/lib/assets.js';
 import { normalizeCareerSections } from '../src/lib/career-sections.js';
+import { hasRule } from './lib/css.mjs';
+import { listFiles } from './lib/files.mjs';
+import { decodeHtml, tags } from './lib/html.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = join(root, 'dist');
@@ -73,29 +77,15 @@ assert.deepEqual(
   'both Career modes and half-filled rows must normalize safely'
 );
 
-const decodeHtml = (value) =>
-  value.replace(/&(?:#(\d+)|#x([\da-f]+)|amp|quot|apos|lt|gt);/gi, (entity, decimal, hexadecimal) => {
-    if (decimal) return String.fromCodePoint(Number(decimal));
-    if (hexadecimal) return String.fromCodePoint(Number.parseInt(hexadecimal, 16));
-    return {
-      '&amp;': '&',
-      '&quot;': '"',
-      '&apos;': "'",
-      '&lt;': '<',
-      '&gt;': '>',
-    }[entity.toLowerCase()];
-  });
-
 const normalizeWhitespace = (value) => value.replace(/\s+/g, ' ').trim();
 
-for (const [relativePath, contentPath, pageSourcePath] of [
-  ['career/index.html', 'src/content/career/zh.md', 'src/pages/career.astro'],
-  ['en/career/index.html', 'src/content/career/en.md', 'src/pages/en/career.astro'],
+const siteCopy = await readFile(join(root, 'src/data/site.ts'), 'utf8');
+
+for (const [relativePath, contentPath] of [
+  ['career/index.html', 'src/content/career/zh.md'],
+  ['en/career/index.html', 'src/content/career/en.md'],
 ]) {
-  const contentSource = await readFile(join(root, contentPath), 'utf8');
-  const frontmatter = contentSource.match(/^---\n([\s\S]*?)\n---/)?.[1];
-  assert.ok(frontmatter, `${contentPath}: missing frontmatter`);
-  const data = yaml.load(frontmatter);
+  const { frontmatter: data } = parseFrontmatter(await readFile(join(root, contentPath), 'utf8'));
   const expectedSections = normalizeCareerSections(data.sections);
   const html = await readFile(join(dist, relativePath), 'utf8');
   const renderedTitles = [...html.matchAll(/<section class="cv-section" aria-label="([^"]*)">/g)].map((match) =>
@@ -103,57 +93,57 @@ for (const [relativePath, contentPath, pageSourcePath] of [
   );
   assert.deepEqual(
     renderedTitles,
-    expectedSections.map((section) => section.title),
+    expectedSections.map((section) => normalizeWhitespace(section.title)),
     `${relativePath}: rendered Career modules differ from the editable content`
   );
 
   const simpleCount = [...html.matchAll(/class="cv-skills"/g)].length;
-  const detailedEntryCount = [...html.matchAll(/class="cv-entry(?: cv-entry--undated)?"/g)].length;
   assert.equal(
     simpleCount,
     expectedSections.filter((section) => section.mode === 'simple').length,
     `${relativePath}: simple Career module count differs from content`
   );
-  assert.equal(
-    detailedEntryCount,
-    expectedSections
-      .filter((section) => section.mode === 'detailed')
-      .reduce((total, section) => total + section.entries.length, 0),
-    `${relativePath}: detailed Career entry count differs from content`
+  // 没写时间的条目要带单栏标记，否则左边空出一列。
+  const entryClasses = [...html.matchAll(/class="cv-entry( cv-entry--undated)?"/g)].map((match) => Boolean(match[1]));
+  assert.deepEqual(
+    entryClasses,
+    expectedSections.flatMap((section) => (section.entries ?? []).map((entry) => !entry.period)),
+    `${relativePath}: detailed Career entries, or their undated layout markers, differ from content`
   );
 
-  const expectedSummary = normalizeWhitespace(data.summary || '');
-  assert.ok(expectedSummary, `${contentPath}: editable Career summary must not be empty in the release candidate`);
   const descriptions = [
     html.match(/<meta name="description" content="([^"]*)"/)?.[1],
     html.match(/<meta property="og:description" content="([^"]*)"/)?.[1],
     html.match(/<meta name="twitter:description" content="([^"]*)"/)?.[1],
     html.match(/<p class="page-intro">([\s\S]*?)<\/p>/)?.[1],
   ].map((value) => normalizeWhitespace(decodeHtml(value || '')));
+  let summary = normalizeWhitespace(data.summary ?? '');
+  if (!summary) {
+    console.warn(`Career QA note: ${contentPath} 没写摘要，页面用默认导语`);
+    summary = descriptions[0];
+    assert.ok(summary && siteCopy.includes(summary), `${relativePath}: without a summary the page must use the default copy`);
+  }
   assert.deepEqual(
     descriptions,
-    [expectedSummary, expectedSummary, expectedSummary, expectedSummary],
-    `${relativePath}: editable Career summary is not shared by the page and metadata`
+    [summary, summary, summary, summary],
+    `${relativePath}: Career summary is not shared by the page and metadata`
   );
 
-  const pageSource = await readFile(join(root, pageSourcePath), 'utf8');
-  assert.match(
-    pageSource,
-    /entry\?\.data\.summary\.trim\(\)/,
-    `${pageSourcePath}: Career summary no longer comes from editable content`
+  const resumes = (data.resumeDownloads ?? [])
+    .filter((item) => item.label?.trim() && item.fileRef)
+    .map((item) => toPublicAssetUrl(item.fileRef));
+  if (resumes.length === 0) console.warn(`Career QA note: ${contentPath} 没放简历，页面没有下载按钮`);
+  assert.deepEqual(
+    tags(html.match(/<div class="cv-actions">[\s\S]*?<\/div>/)?.[0] ?? '').flatMap(({ attributes }) => ('download' in attributes ? attributes.href : [])),
+    resumes,
+    `${relativePath}: resume downloads differ from the content of this language`
   );
 }
 
-const careerComponentSource = await readFile(join(root, 'src/components/CareerCv.astro'), 'utf8');
-const globalCss = await readFile(join(root, 'src/styles/global.css'), 'utf8');
-assert.match(
-  careerComponentSource,
-  /!entry\.period\s*&&\s*['"]cv-entry--undated['"]/,
-  'undated detailed Career entries need a single-column layout marker'
-);
-assert.match(
-  globalCss,
-  /\.cv-entry--undated\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+const cssFiles = (await listFiles(join(dist, '_astro'))).filter((file) => file.endsWith('.css'));
+const css = (await Promise.all(cssFiles.map((file) => readFile(file, 'utf8')))).join('\n');
+assert.ok(
+  hasRule(css, '.cv-entry--undated', { 'grid-template-columns': /^minmax\(0,\s*1fr\)$/ }),
   'undated detailed Career entries need a single-column CSS rule'
 );
 

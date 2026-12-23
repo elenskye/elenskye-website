@@ -1,0 +1,70 @@
+/* ---------------- 音乐提示 ---------------- */
+/* 自动播放被拦下时的唯一可见 UI。轻轻摇晃 + 呼吸感，暖金，低调到
+   不与倒计时争视线；一旦音乐真的响了就淡掉并隐藏。 */
+/*
+  必须脱离文档流。#act-one 是按自身高度垂直居中的（top:58% + translateY(-50%)），
+  音符若留在流里，它一消失整块就矮 70px，居中点不变、内容就整体往下挪半个高度。
+  用独立的 translate / rotate / scale 属性而不是 transform 简写：摇晃、
+  淡出缩小与这里的水平居中各占一条，互不覆盖。
+*/
+#music-hint {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 26px);
+  translate: -50% 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 217, 160, 0.26);
+  border-radius: 50%;
+  background: rgba(255, 217, 160, 0.05);
+  color: var(--warm);
+  cursor: pointer;
+  animation:
+    music-hint-sway 3.6s ease-in-out infinite,
+    music-hint-breathe 2.4s ease-in-out infinite;
+}
+
+#music-hint:hover {
+  border-color: rgba(255, 217, 160, 0.5);
+  background: rgba(255, 217, 160, 0.11);
+}
+
+#music-hint:focus-visible {
+  outline: 2px solid var(--warm);
+  outline-offset: 3px;
+}
+
+/* 脚本在音乐起播后加上，等淡完再真正隐藏，不做硬切。 */
+#music-hint.is-leaving {
+  animation: none;
+  opacity: 0;
+  scale: 0.86;
+  rotate: 0deg;
+  pointer-events: none;
+  transition: opacity 520ms ease-out, scale 520ms ease-out;
+}
+
+@keyframes music-hint-sway {
+  0%,
+  100% {
+    rotate: -7deg;
+  }
+  50% {
+    rotate: 7deg;
+  }
+}
+
+@keyframes music-hint-breathe {
+  0%,
+  100% {
+    opacity: 0.62;
+    box-shadow: 0 0 0 0 rgba(255, 217, 160, 0);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 16px -2px rgba(255, 217, 160, 0.42);
+  }
+}

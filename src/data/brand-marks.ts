@@ -1,10 +1,9 @@
 /**
- * Official third-party brand marks for the footer's social entries.
+ * Third-party brand marks for the footer's social entries.
  *
- * Lucide deliberately ships no third-party trademarks, so these paths come
- * from each platform's own brand resources. They are trademarks of their
- * respective owners and are used here only to link to the site owner's own
- * profile on that platform (nominative use).
+ * Lucide 不收第三方商标，图形要另找：优先取平台官方文件，LinkedIn 是例外
+ * （SVG Repo 的重绘，原因见该条的 `source`）。商标归各自所有者，这里只用来
+ * 链接站主自己在该平台的主页（指示性使用）。
  *
  * Rules when adding a mark:
  * - take the path from the platform's official brand page, never redraw it;
@@ -19,8 +18,8 @@
  * box of its own artwork, and `brandMarkViewBox()` derives a viewBox that
  * scales the art to the same optical size Lucide uses.
  */
-export interface BrandMark {
-  /** Accessible name used when the link has no better label. */
+interface BrandMark {
+  /** 只作标识；页脚的可访问名称来自 `social-links.json` 的 `label`。 */
   title: string;
   /** Bounding box of the drawn artwork, `[x, y, width, height]`, measured in
    *  the source file's own coordinate system via `SVGGraphicsElement.getBBox()`. */

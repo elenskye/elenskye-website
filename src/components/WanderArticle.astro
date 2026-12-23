@@ -1,0 +1,68 @@
+---
+import type { CollectionEntry, render } from 'astro:content';
+import WanderGallery from './WanderGallery.astro';
+import endMarkFragment from '../vendor/vermilion/end-mark/end-mark.fragment.html?raw';
+import { pagePaths, type Locale } from '../data/site';
+import { renderContentIconText } from '../lib/content-icons.mjs';
+import { formatWanderMonth, getGalleryImages, getWanderTerms, languageLabels } from '../lib/wander';
+
+interface Props {
+  entry: CollectionEntry<'wander'>;
+  locale: Locale;
+  title: string;
+  /** Opt-in intro paragraph: a hand-written summary only, since the body already opens with its own words. */
+  summary: string;
+  /** 正文。英文占位页没有正文，说明文字走默认插槽，也不放文末落款。 */
+  Content?: Awaited<ReturnType<typeof render>>['Content'];
+}
+
+const { entry, locale, title, summary, Content } = Astro.props;
+const { categoryLabel, topicLabels } = getWanderTerms(entry, locale);
+const languageLabel = languageLabels[locale][entry.data.language];
+const dateLabel = formatWanderMonth(entry.data.month, locale);
+// Gallery images are language-neutral, so an English stub still renders the
+// full lightbox rather than degrading to a text-only redirect — for a photo
+// set the pictures ARE the content, and the stub note sits below them.
+const galleryImages = getGalleryImages(entry, title);
+// Article end mark (Vermilion): three marks in one fragment, one shown at
+// random per page view by src/scripts/end-mark.ts. Drop the generator comment.
+const endMark = endMarkFragment.replace(/<!--[\s\S]*?-->\s*/, '');
+---
+
+<main id="main-content" tabindex="-1" class="page-shell page-shell--narrow" data-pagefind-body>
+  <article class="wander-article">
+    <h1>{title}</h1>
+    <div class="wander-article-meta">
+      {categoryLabel && <span class="content-label">{categoryLabel}</span>}
+      {topicLabels.map((label) => (
+        <span>{label}</span>
+      ))}
+      <span>{languageLabel}</span>
+      {dateLabel && <span>{dateLabel}</span>}
+    </div>
+    {summary && <p class="wander-article-summary" set:html={renderContentIconText(summary, locale)} />}
+    {/* Gallery works put the lightbox above the prose: the images are the
+        subject, the body text is the note underneath them. */}
+    {galleryImages.length > 0 && <WanderGallery images={galleryImages} locale={locale} />}
+    {
+      Content ? (
+        <>
+          <div class="wander-article-body prose">
+            <Content />
+          </div>
+          <div class="wander-article-end">
+            <Fragment set:html={endMark} />
+          </div>
+        </>
+      ) : (
+        <slot />
+      )
+    }
+    <footer class="wander-article-footer">
+      <a class="quiet-link" href={pagePaths.wander[locale]}>{locale === 'zh' ? '← 返回呦呦漫游' : '← Back to Wander'}</a>
+    </footer>
+  </article>
+</main>
+<script>
+  import '../scripts/end-mark';
+</script>

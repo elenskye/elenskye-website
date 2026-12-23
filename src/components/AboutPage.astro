@@ -1,0 +1,90 @@
+---
+import { getCollection, render } from 'astro:content';
+import { missingEntryNotice, requireEntry } from '../lib/require-entry';
+import AboutMedia from './AboutMedia.astro';
+import PageShell from './PageShell.astro';
+import { pageCopy, type Locale } from '../data/site';
+import { renderContentIconText } from '../lib/content-icons.mjs';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const page = pageCopy[locale].about;
+const [rawEntry] = await getCollection('about', (item) => item.data.language === locale);
+// Survives the dev-server content re-sync that follows every content save.
+const entry = requireEntry(rawEntry, 'about', locale);
+const Story = entry ? (await render(entry)).Content : undefined;
+const contextParagraphs = (entry?.data.contextIntro ?? '').split(/\n{2,}/).filter(Boolean);
+// Frontmatter text may carry `:name:` content icons (Vermilion); render them inline.
+const withIcons = (text: string) => renderContentIconText(text, locale);
+const copy =
+  locale === 'zh'
+    ? {
+        title: '关于我 | Elen Skye',
+        contextLabel: '一点背景',
+        contextHeading: '一点背景',
+        roleSeparator: '·',
+        storyLabel: '一点故事',
+        storyHeading: '一点故事',
+      }
+    : {
+        title: 'About | Elen Skye',
+        contextLabel: 'A little context',
+        contextHeading: 'A LITTLE CONTEXT',
+        roleSeparator: 'at',
+        storyLabel: 'A little history',
+        storyHeading: 'A LITTLE HISTORY',
+      };
+---
+
+<BaseLayout title={copy.title} description={page.description} locale={locale} pageKey="about">
+  <PageShell eyebrow={page.eyebrow} title={page.title} description={page.description} variant="split">
+    <div class="about-layout">
+      <div class="about-main">
+        <section class="about-block" aria-label={copy.contextLabel}>
+          <h2 class="about-heading">
+            <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+              <path d="M5 27c7-2 4-8 9-11s10-2 10-8" stroke-dasharray="0.5 4.4"></path>
+              <circle cx="24.5" cy="6" r="3.2"></circle>
+            </svg>
+            {copy.contextHeading}
+          </h2>
+          <div class="about-context-intro">
+            {contextParagraphs.map((paragraph) => <p set:html={withIcons(paragraph)} />)}
+          </div>
+          <ol class="about-timeline">
+            {
+              (entry?.data.timeline ?? []).map((item) => (
+                <li>
+                  <span class="about-marker" aria-hidden="true" />
+                  <h3 class="about-role">
+                    <Fragment set:html={withIcons(item.role)} /> {copy.roleSeparator} <span class="about-org" set:html={withIcons(item.org)} />
+                  </h3>
+                  <p class="about-period">{item.period}</p>
+                  {item.description && <p class="about-desc" set:html={withIcons(item.description)} />}
+                </li>
+              ))
+            }
+          </ol>
+        </section>
+
+        <section class="about-block" aria-label={copy.storyLabel}>
+          <h2 class="about-heading">
+            <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+              <path d="M5 27c7-2 4-8 9-11s10-2 10-8" stroke-dasharray="0.5 4.4"></path>
+              <circle cx="24.5" cy="6" r="3.2"></circle>
+            </svg>
+            {copy.storyHeading}
+          </h2>
+          <div class="about-story prose">
+            {Story ? <Story /> : <p class="content-resync-notice">{missingEntryNotice[locale]}</p>}
+          </div>
+        </section>
+      </div>
+      <AboutMedia locale={locale} />
+    </div>
+  </PageShell>
+</BaseLayout>

@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 
-import { reduceMotion, requireElement } from './dom';
+import { onReduceMotionChange, reduceMotion, requireElement } from './dom';
 
 export interface Lantern3DController {
   start: () => void;
@@ -394,6 +394,7 @@ export const createLantern3D = (): Lantern3DController => {
 
   let frame = 0;
   let wanted = false;
+  let contextLost = false;
   let startedAt = performance.now();
   let pullStartedAt: number | null = null;
 
@@ -434,9 +435,12 @@ export const createLantern3D = (): Lantern3DController => {
     renderer.render(scene, camera);
   };
 
+  const canRun = () => wanted && !contextLost && !document.hidden && !reduceMotion.matches;
+
   const loop = (now: number) => {
     draw(now);
-    if (wanted && !document.hidden && !reduceMotion.matches) frame = window.requestAnimationFrame(loop);
+    // 停下时帧号要归零，否则 start() 以为循环还在跑。
+    frame = canRun() ? window.requestAnimationFrame(loop) : 0;
   };
 
   const resize = () => {
@@ -455,7 +459,7 @@ export const createLantern3D = (): Lantern3DController => {
   const start = () => {
     wanted = true;
     resize();
-    if (frame || document.hidden || reduceMotion.matches) return;
+    if (frame || !canRun()) return;
     startedAt = performance.now();
     frame = window.requestAnimationFrame(loop);
   };
@@ -469,7 +473,7 @@ export const createLantern3D = (): Lantern3DController => {
   const pull = () => {
     pullStartedAt = performance.now();
     if (!wanted) start();
-    else if (!frame && !document.hidden && !reduceMotion.matches) frame = window.requestAnimationFrame(loop);
+    else if (!frame && canRun()) frame = window.requestAnimationFrame(loop);
     draw(performance.now());
   };
 
@@ -477,13 +481,18 @@ export const createLantern3D = (): Lantern3DController => {
   observer.observe(stage);
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
+    contextLost = true;
     window.cancelAnimationFrame(frame);
     frame = 0;
     stage.classList.add('lantern-webgl-fallback');
   });
   canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
     stage.classList.remove('lantern-webgl-fallback');
     resize();
+    if (wanted) start();
+  });
+  onReduceMotionChange(() => {
     if (wanted) start();
   });
   document.addEventListener('visibilitychange', () => {

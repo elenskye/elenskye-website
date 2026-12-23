@@ -4,7 +4,7 @@ import { createMusic } from './audio';
 import { FINAL_STAR_S } from './band';
 import { startBirthdayWatch, startCountdown } from './countdown';
 import { clamp, reduceMotion, requireElement } from './dom';
-import { createGalaxy, type ScreenMask } from './galaxy';
+import { createGalaxy, createStaticGalaxy, type ScreenMask } from './galaxy';
 import { createLantern3D, type Lantern3DController } from './lantern3d';
 import { createWishLyrics } from './lyrics';
 import { createPostcard } from './postcard';
@@ -24,11 +24,7 @@ const data = document.body.dataset;
 startCountdown({
   startUtcMs: Number(data.startUtc),
   endUtcMs: Number(data.endUtc),
-  birthdayMonth: Number(data.birthdayMonth),
-  birthdayDay: Number(data.birthdayDay),
   progressPrefix: data.progressPrefix ?? '',
-  idleText: data.idleText ?? '',
-  birthdayText: data.birthdayText ?? '',
 });
 
 startBirthdayWatch({
@@ -140,22 +136,11 @@ let galaxy: ReturnType<typeof createGalaxy>;
 try {
   galaxy = createGalaxy(canvas, { onSync: sync, onPulseArrive: flareStar });
 } catch (error) {
-  // WebGL2 不可用：退到静态 CSS 深空，时间线仍以纯 DOM 可读。
+  // WebGL2 不可用：天幕退到静态 CSS 深空，节点照旧按同一套相机与曲线定位。
   console.error('[love-shuyu] WebGL 初始化失败，使用静态降级', error);
   document.documentElement.classList.add('webgl-fallback');
   galaxyFailed = true;
-  galaxy = {
-    resize: () => {},
-    setScroll: () => {},
-    setMasks: () => {},
-    setWarp: () => {},
-    replayIntro: () => Promise.resolve(),
-    project: () => ({ x: window.innerWidth * 0.5, y: window.innerHeight * 0.5, depth: 0, onScreen: true }),
-    pulseS: () => -1,
-    start: () => {},
-    stop: () => {},
-    ready: Promise.resolve(),
-  };
+  galaxy = createStaticGalaxy(sync);
 }
 
 timeline = createTimeline(galaxy, timelineNodes);
@@ -193,7 +178,7 @@ try {
   requireElement<HTMLDivElement>('lantern-stage').classList.add('lantern-webgl-fallback');
 }
 
-// 点击音符本身就是一次用户激活，audio.ts 挂在 window 捕获阶段的一次性手势监听
+// 点击音符本身就是一次用户激活，audio.ts 挂在 window 捕获阶段的手势监听
 // 会先接住它并起播，成功后走 onPlaying 撤下按钮。这里刻意不自己抢先淡出：
 // 万一那次播放仍被拒，按钮必须留在原地可点，而不是变成一个透明的死区。
 
@@ -203,12 +188,11 @@ const wishStage = createWishStage({
   onExit: () => postcard.close(),
   onPull: () => {
     wishLyrics.stop();
-    // 先让 canvas 内的真实立体拉绳完成一次下拉回弹，
-    // 灯飞离视口后再停渲染，避免拉绳在首帧冻住。
+    // canvas 内的立体拉绳要完成一次下拉回弹，所以等灯飞离视口才停渲染。
     lantern.pull();
-    window.setTimeout(() => lantern.stop(), 1240);
     music.pull();
   },
+  onLanternGone: () => lantern.stop(),
   onPageTurn: () => music.turnPage(),
 });
 
@@ -223,6 +207,9 @@ const postcard = createPostcard({
       music.toWish();
       return;
     }
+    // 纸面留着供碎裂，但背面从这一刻起不再响应，也不再有延时任务落地。
+    wishStage.freeze();
+    wishLyrics.stop();
     music.toSky();
     // 回程要先把银河跑起来：相机从星门退回原位这一段必须真的在渲染。
     galaxy.resize();
@@ -237,8 +224,6 @@ const postcard = createPostcard({
   onClosed: () => {
     wishLyrics.reset();
     lantern.stop();
-    galaxy.resize();
-    galaxy.start();
   },
   setWarp: (progress) => galaxy.setWarp(progress),
   gatePoint: () => galaxy.project(FINAL_STAR_S),
@@ -262,14 +247,12 @@ const postcard = createPostcard({
 const readScroll = () => {
   const max = document.documentElement.scrollHeight - window.innerHeight;
   scrollProgress = max > 0 ? clamp(window.scrollY / max, 0, 1) : 0;
+  // 相机就位的同时回调 sync()，节点、照片流与遮罩都在这一次里更新。
   galaxy.setScroll(scrollProgress);
   // 远天视差：整片虚拟天幕在全程滚动里只上移 1.2 屏，比银河的 4.8 屏慢得多，
   // 星点因此读作远天而不是钉在视口上的贴图，两幕看到的也是不同的星。
   ambientSky.style.setProperty('--sky-drift', String(scrollProgress));
   scrollHint.classList.toggle('is-hidden', scrollProgress > 0.01);
-  updateMemoryStream();
-  // 减弱动效下没有渲染循环，滚动时手动同步一次 DOM。
-  if (reduceMotion.matches || galaxyFailed) sync();
 };
 
 window.addEventListener('scroll', readScroll, { passive: true });
@@ -283,18 +266,14 @@ window.addEventListener('resize', () => {
   window.clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => {
     galaxy.resize();
+    timeline?.relayout();
     lantern.resize();
     // 视口变了，信纸的栏宽与页数都要重算，否则翻页会横移到错的位置。
     wishStage.relayout();
     readScroll();
-    sync();
+    // 纸尘的落点取自银河的投影，要等相机按新尺寸就位。
+    postcard.resize();
   }, 150);
-});
-
-document.addEventListener('visibilitychange', () => {
-  if (postcard.isOpen() || postcard.isBusy()) return;
-  if (document.hidden) galaxy.stop();
-  else galaxy.start();
 });
 
 // 开场：锁住滚动直到粒子聚拢播完。减弱动效下 ready 立即 resolve，不锁。
@@ -304,7 +283,6 @@ if (!reduceMotion.matches && !galaxyFailed) {
 
 readScroll();
 galaxy.start();
-sync();
 
 void galaxy.ready.then(() => {
   document.documentElement.classList.remove('is-intro');

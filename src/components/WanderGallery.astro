@@ -4,6 +4,7 @@ import type { Locale } from '../data/site';
 import type { GalleryImage } from '../lib/wander';
 
 interface Props {
+  /** 至少一张；没有图时由调用方不渲染本组件，页面也就不带下面的脚本。 */
   images: GalleryImage[];
   locale: Locale;
 }
@@ -18,7 +19,6 @@ const copy =
         next: '下一张',
         zoom: '放大查看',
         close: '关闭放大查看',
-        counter: (index: number, total: number) => `${index} / ${total}`,
       }
     : {
         region: 'Photo set',
@@ -26,7 +26,6 @@ const copy =
         next: 'Next image',
         zoom: 'View larger',
         close: 'Close larger view',
-        counter: (index: number, total: number) => `${index} / ${total}`,
       };
 
 const hasMany = images.length > 1;
@@ -34,67 +33,63 @@ const initialPrevious = images.at(-1);
 const initialNext = images[1];
 ---
 
-{
-  images.length > 0 && (
-    <section
-      class="wander-gallery"
-      aria-roledescription="carousel"
-      aria-label={copy.region}
-      data-gallery
-      data-gallery-animation="slide"
-    >
-      <div class:list={['gallery-stage', { 'gallery-stage--single': !hasMany }]}>
-        {hasMany && initialPrevious && (
-          <button class="gallery-preview gallery-preview--page gallery-preview--prev" type="button" data-gallery-step="-1" aria-label={copy.prev}>
-            <img src={initialPrevious.src} alt="" loading="lazy" decoding="async" draggable="false" data-gallery-preview-offset="-1" />
-          </button>
-        )}
+<section
+  class="wander-gallery"
+  aria-roledescription="carousel"
+  aria-label={copy.region}
+  data-gallery
+  data-gallery-animation="slide"
+>
+  <div class:list={['gallery-stage', { 'gallery-stage--single': !hasMany }]}>
+    {hasMany && initialPrevious && (
+      <button class="gallery-preview gallery-preview--page gallery-preview--prev" type="button" data-gallery-step="-1" aria-label={copy.prev}>
+        <img src={initialPrevious.src} alt="" loading="lazy" decoding="async" draggable="false" data-gallery-preview-offset="-1" />
+      </button>
+    )}
 
-        <div class="gallery-frame">
-          {images.map((image, index) => (
-            <figure class="gallery-slide" data-gallery-slide hidden={index !== 0}>
-              {/* The button is what makes zoom keyboard-reachable; the image
-                  itself is decorative once the button carries the label. */}
-              <button class="gallery-zoom" type="button" data-gallery-zoom aria-label={copy.zoom}>
-                <img
-                  src={image.src}
-                  alt={image.alt}
-                  loading={index === 0 ? 'eager' : 'lazy'}
-                  decoding="async"
-                  draggable="false"
-                />
-              </button>
-              {image.caption && <figcaption>{image.caption}</figcaption>}
-            </figure>
-          ))}
-        </div>
-
-        {hasMany && initialNext && (
-          <button class="gallery-preview gallery-preview--page gallery-preview--next" type="button" data-gallery-step="1" aria-label={copy.next}>
-            <img src={initialNext.src} alt="" loading="lazy" decoding="async" draggable="false" data-gallery-preview-offset="1" />
+    <div class="gallery-frame">
+      {images.map((image, index) => (
+        <figure class="gallery-slide" data-gallery-slide hidden={index !== 0}>
+          {/* The button is what makes zoom keyboard-reachable; the image
+              itself is decorative once the button carries the label. */}
+          <button class="gallery-zoom" type="button" data-gallery-zoom aria-label={copy.zoom}>
+            <img
+              src={image.src}
+              alt={image.alt}
+              loading={index === 0 ? 'eager' : 'lazy'}
+              decoding="async"
+              draggable="false"
+            />
           </button>
-        )}
+          {image.caption && <figcaption>{image.caption}</figcaption>}
+        </figure>
+      ))}
+    </div>
+
+    {hasMany && initialNext && (
+      <button class="gallery-preview gallery-preview--page gallery-preview--next" type="button" data-gallery-step="1" aria-label={copy.next}>
+        <img src={initialNext.src} alt="" loading="lazy" decoding="async" draggable="false" data-gallery-preview-offset="1" />
+      </button>
+    )}
+  </div>
+
+  {hasMany && (
+    <p class="gallery-counter" aria-live="polite" data-gallery-counter>
+      1 / {images.length}
+    </p>
+  )}
+
+  <div class="gallery-lightbox" data-gallery-lightbox data-gallery-lightbox-mode="single" hidden>
+    <div class="gallery-lightbox-inner" role="dialog" aria-modal="true" aria-label={copy.region}>
+      <div class="gallery-lightbox-media">
+        <img alt="" data-gallery-lightbox-image draggable="false" />
       </div>
-
-      {hasMany && (
-        <p class="gallery-counter" aria-live="polite" data-gallery-counter>
-          {copy.counter(1, images.length)}
-        </p>
-      )}
-
-      <div class="gallery-lightbox" data-gallery-lightbox data-gallery-lightbox-mode="single" hidden>
-        <div class="gallery-lightbox-inner" role="dialog" aria-modal="true" aria-label={copy.region}>
-          <div class="gallery-lightbox-media">
-            <img alt="" data-gallery-lightbox-image draggable="false" />
-          </div>
-          <button class="gallery-lightbox-close" type="button" data-gallery-close aria-label={copy.close}>
-            <X aria-hidden="true" size={22} stroke-width={1.8} />
-          </button>
-        </div>
-      </div>
-    </section>
-  )
-}
+      <button class="gallery-lightbox-close" type="button" data-gallery-close aria-label={copy.close}>
+        <X aria-hidden="true" size={22} stroke-width={1.8} />
+      </button>
+    </div>
+  </div>
+</section>
 
 <script is:inline>
   (() => {
@@ -171,12 +166,11 @@ const initialNext = images[1];
 
       const animateGalleryStep = async (next, direction, root) => {
         if (
-          isAnimating ||
           slides.length < 2 ||
           direction === 0 ||
           window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ) {
-          if (!isAnimating) commit(next);
+          commit(next);
           return;
         }
 
@@ -232,9 +226,25 @@ const initialNext = images[1];
         isAnimating = false;
       };
 
+      // 切图会隐藏焦点所在的按钮，浏览器随即把焦点丢回 body，方向键就断了。
+      // 切换前记下焦点在中央还是侧边，切完交给新的中央按钮或原来的侧边按钮。
+      const rememberFocus = () => {
+        const origin = document.activeElement;
+        const onSlide = slides[index].contains(origin);
+        if (!onSlide && !origin?.matches('[data-gallery-step]')) return () => {};
+        return () => {
+          // 动画期间焦点已被主动移到别处，不抢回来。
+          if (![origin, document.body, null].includes(document.activeElement)) return;
+          const target = onSlide ? slides[index].querySelector('[data-gallery-zoom]') : origin;
+          target.focus({ preventScroll: true });
+        };
+      };
+
       const show = (next, direction = 0, sourceControl) => {
+        if (isAnimating) return;
         const root = sourceControl?.closest('.gallery-stage') ?? gallery.querySelector('.gallery-stage');
-        void animateGalleryStep(next, direction, root);
+        const restoreFocus = rememberFocus();
+        void animateGalleryStep(next, direction, root).then(restoreFocus);
       };
 
       const openLightbox = (trigger) => {

@@ -1,0 +1,26 @@
+---
+import { MapPin } from '@lucide/astro';
+import { copy } from '../../data/love-shuyu-copy';
+---
+
+{/* 节点展开层，全 11 个节点共用 */}
+<div id="node-panel" role="dialog" aria-modal="false" aria-label="这一次见面" hidden>
+  <div class="panel-surface">
+    <button type="button" id="node-panel-close" aria-label={copy.closePanel}>×</button>
+    <p class="panel-date" id="node-panel-date"></p>
+    <p class="panel-place">
+      <MapPin class="panel-place-icon" size={16} stroke-width={1.8} aria-hidden="true" />
+      <span id="node-panel-place"></span>
+    </p>
+    <img id="node-panel-photo" src="" alt="" loading="lazy" decoding="async" />
+    <p class="panel-body" id="node-panel-body"></p>
+  </div>
+
+  <svg class="panel-border-trace" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <path class="panel-trace panel-trace-right" pathLength="1" d="M100 50V9Q100 0 91 0H9Q0 0 0 9V50" />
+    <path class="panel-trace panel-trace-right" pathLength="1" d="M100 50V91Q100 100 91 100H9Q0 100 0 91V50" />
+    <path class="panel-trace panel-trace-left" pathLength="1" d="M0 50V9Q0 0 9 0H91Q100 0 100 9V50" />
+    <path class="panel-trace panel-trace-left" pathLength="1" d="M0 50V91Q0 100 9 100H91Q100 100 100 91V50" />
+  </svg>
+  <span class="panel-mobile-edge" aria-hidden="true"></span>
+</div>

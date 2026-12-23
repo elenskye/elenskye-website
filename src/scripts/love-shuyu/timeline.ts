@@ -9,13 +9,12 @@ import {
   CAMERA_TRAVEL,
   FINAL_STAR_S,
   bandPoint,
-  desktopBand,
   nodeS,
-  portraitBand,
 } from './band';
 import { clamp, reduceMotion, requireElement } from './dom';
 import type { GalaxyController, ScreenMask } from './galaxy';
 import { formatRange, formatStart, type TimelineNode } from '../../data/love-shuyu-timeline';
+import { startTween } from './tween';
 
 type MilestoneKind = 'first' | 'confession' | 'distance';
 
@@ -60,6 +59,8 @@ export interface TimelineController {
   /** 当前需要让银河压暗的区域：展开的卡片。 */
   masks: () => ScreenMask[];
   closePanel: () => void;
+  /** 视口变了，重定卡片用桌面还是手机版式。 */
+  relayout: () => void;
 }
 
 export const createTimeline = (
@@ -75,18 +76,25 @@ export const createTimeline = (
   const panelClose = requireElement<HTMLButtonElement>('node-panel-close');
   const star = requireElement<HTMLButtonElement>('wish-button');
 
-  const isPortrait = window.innerHeight > window.innerWidth * 1.1;
-  const useStackedPanel = isPortrait || window.innerWidth < 720;
-  const config = isPortrait ? portraitBand : desktopBand;
-  panel.classList.add(useStackedPanel ? 'is-mobile-panel' : 'is-desktop-panel');
+  const fitsStackedPanel = () =>
+    window.innerHeight > window.innerWidth * 1.1 || window.innerWidth < 720;
+  let useStackedPanel = fitsStackedPanel();
+  const applyPanelLayout = () => {
+    panel.classList.toggle('is-mobile-panel', useStackedPanel);
+    panel.classList.toggle('is-desktop-panel', !useStackedPanel);
+  };
+  applyPanelLayout();
+  const panelSurface = panelClose.parentElement as HTMLElement;
 
   let openIndex = -1;
   let panelHideTimer = 0;
-  let panelAnimationRun = 0;
-  let nodeLaunchRun = 0;
-  let openRun = 0;
-  // 程序化滚动期间必须挡掉「滚动即收起」，否则让位滚动会把自己刚开的卡片关掉。
-  let programmaticScroll = false;
+  let launchTimer = 0;
+  /** 开卡前的一串等待（定位、量高、让位）进行中时，用它一次撤掉帧、定时器与监听。 */
+  let cancelOpening: (() => void) | null = null;
+  /** 卡片展开时的滚动位置。停在这里的 scroll 事件是我们自己滚出来的，不算用户在滚。 */
+  let openedAtY = 0;
+  /** 键盘聚焦触发的平滑滚动的目标；没有在滚时为 null。 */
+  let focusScrollTop: number | null = null;
 
   // 必须与 CSS 的 --t-close 逐个对上，否则退场动画会被提前截断。
   // 里程碑节点整体放慢约 15%（方案 D）。
@@ -111,14 +119,10 @@ export const createTimeline = (
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', 'node-panel');
     button.innerHTML = `${nodeStarMarkup(milestone)}<span class="node-date">${formatStart(node.start)}</span>`;
-    button.addEventListener('click', () => toggle(index));
+    button.addEventListener('click', (event) => activate(index, event.detail === 0));
     // 键盘走到画面外的节点时，把它滚到画面中央，否则焦点落在看不见的地方。
     button.addEventListener('focus', () => {
-      if (!views[index].lit) scrollToS(views[index].s);
-    });
-    // 指针点在被 pointer-events 关掉的节点上不会触发，这里只服务键盘。
-    button.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') scrollToS(views[index].s);
+      if (!views[index].lit) scrollToFocused(views[index].s);
     });
     if (milestone) {
       button.addEventListener('animationend', (event) => {
@@ -129,6 +133,11 @@ export const createTimeline = (
     }
     layer.append(button);
     return { button, s: nodeS(index, nodes.length), lit: false, milestone: Boolean(milestone) };
+  });
+
+  // 星门只认键盘焦点：鼠标点下也会聚焦，那时滚动会把它从指针底下挪走。
+  star.addEventListener('focus', () => {
+    if (star.matches(':focus-visible') && !star.classList.contains('is-lit')) scrollToFocused(FINAL_STAR_S);
   });
 
   let previousPulseS = -1;
@@ -156,11 +165,24 @@ export const createTimeline = (
   };
 
   /** 让曲线上的 s 停在视口中央所需的滚动位置。 */
-  const scrollToS = (s: number) => {
-    const worldY = bandPoint(s, config).y;
+  const scrollTopFor = (s: number) => {
+    const worldY = bandPoint(s, galaxy.band()).y;
     const progress = clamp((CAMERA_LEAD_Y - worldY) / CAMERA_TRAVEL, 0, 1);
     const max = document.documentElement.scrollHeight - window.innerHeight;
-    window.scrollTo({ top: progress * max, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+    return progress * max;
+  };
+
+  const scrollToFocused = (s: number) => {
+    focusScrollTop = scrollTopFor(s);
+    window.scrollTo({ top: focusScrollTop, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  };
+
+  /**
+   * 整张卡比屏幕还高时才让卡面内部滚动。只加不减，到下次开卡再清：
+   * 滚动条占掉的宽度会改变照片高度，逐帧来回判会在临界处闪。
+   */
+  const capPanelHeight = () => {
+    if (panelSurface.scrollHeight > window.innerHeight - 34) panel.classList.add('is-tall');
   };
 
   const placePanel = (index: number) => {
@@ -177,6 +199,7 @@ export const createTimeline = (
       // 竖屏：卡片横向铺满安全区，纵向贴着节点。
       // 居中用显式 left 算，不用 translateX(-50%)——transform 要留给收回星点的动效。
       if (panel.dataset.side !== 'below') panel.dataset.side = 'below';
+      capPanelHeight();
       boxLeft = Math.round((width - panel.offsetWidth) * 0.5);
       boxTop = clamp(projected.y + 28, 16, Math.max(16, height - panel.offsetHeight - 16));
       panel.style.left = `${boxLeft}px`;
@@ -196,6 +219,7 @@ export const createTimeline = (
       const available = Math.max(220, side === 'left' ? leftSpace : rightSpace);
       const panelWidth = Math.min(340, available);
       panel.style.width = `${panelWidth}px`;
+      capPanelHeight();
       if (panel.dataset.side !== side) panel.dataset.side = side;
       const left = side === 'left'
         ? nodeRect.left - panelWidth - gap
@@ -221,6 +245,7 @@ export const createTimeline = (
   const finishPanelClose = () => {
     panel.hidden = true;
     panel.classList.remove('is-open', 'is-closing', 'is-measuring');
+    galaxy.refresh();
   };
 
   /**
@@ -228,7 +253,7 @@ export const createTimeline = (
    * 有了它才能把「卡片还差多少像素才放得下」换算成要滚多远。
    */
   const pixelsPerWorldY = (s: number) => {
-    const distance = Math.max(1, Math.abs(bandPoint(s, config).z));
+    const distance = Math.max(1, Math.abs(bandPoint(s, galaxy.band()).z));
     return window.innerHeight / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360) * distance);
   };
 
@@ -249,40 +274,14 @@ export const createTimeline = (
 
     // 让位滚动要「适当」：短距离干脆，长距离也压在 620ms 内，不能让人等卡片。
     const duration = clamp(240 + Math.abs(distance) * 1.15, 240, 620);
-    const startedAt = performance.now();
-    programmaticScroll = true;
-
-    let settled = false;
-    const settle = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(scrollGuard);
-      programmaticScroll = false;
-      done();
-    };
-
-    // 兜底：rAF 在后台标签页会被节流甚至完全停掉，而卡片是在滚动结束的回调里
-    // 才现身的——只靠帧循环的话，切走再切回之前卡片会一直卡在隐身量高的状态。
-    // 定时器在同样情形下仍会派发，所以到点直接落位并放行。
-    const scrollGuard = window.setTimeout(() => {
-      if (settled) return;
-      window.scrollTo({ top: to, behavior: 'auto' });
-      settle();
-    }, duration + 320);
-
-    const frame = (now: number) => {
-      if (settled) return;
-      const t = clamp((now - startedAt) / duration, 0, 1);
-      const eased = 1 - Math.pow(1 - t, 3);
-      window.scrollTo({ top: from + distance * eased, behavior: 'auto' });
-      if (t < 1) {
-        window.requestAnimationFrame(frame);
-        return;
-      }
-      // scroll 事件比 rAF 晚一拍派发，延后一帧解封才挡得住最后那一次。
-      window.requestAnimationFrame(settle);
-    };
-    window.requestAnimationFrame(frame);
+    cancelOpening = startTween(
+      duration,
+      (t) => window.scrollTo({ top: from + distance * (1 - Math.pow(1 - t, 3)), behavior: 'auto' }),
+      () => {
+        // scroll 事件比 rAF 晚一拍派发，投影靠它更新；多等一帧再定位才准。
+        cancelOpening = startTween(1, () => {}, done);
+      },
+    );
   };
 
   /**
@@ -319,43 +318,60 @@ export const createTimeline = (
       done();
       return;
     }
-    let settled = false;
+    const waiting = new AbortController();
+    // 图片迟迟不来时不能把卡片一直吊着。
+    const timer = window.setTimeout(() => finish(), 220);
+    const cancel = () => {
+      waiting.abort();
+      window.clearTimeout(timer);
+    };
     const finish = () => {
-      if (settled) return;
-      settled = true;
+      cancel();
       done();
     };
-    panelPhoto.addEventListener('load', finish, { once: true });
-    panelPhoto.addEventListener('error', finish, { once: true });
-    // 图片迟迟不来时不能把卡片一直吊着。
-    window.setTimeout(finish, 220);
+    panelPhoto.addEventListener('load', finish, { signal: waiting.signal });
+    panelPhoto.addEventListener('error', finish, { signal: waiting.signal });
+    cancelOpening = cancel;
+  };
+
+  const clearLaunch = () => {
+    window.clearTimeout(launchTimer);
+    for (const view of views) view.button.classList.remove('is-detail-launch');
   };
 
   const playPanelOpen = (index: number) => {
+    cancelOpening = null;
+    openedAtY = window.scrollY;
     panel.classList.remove('is-measuring');
     // 先让卡片有尺寸再定位，否则 getBoundingClientRect 拿到 0。
     placePanel(index);
     // 强制提交初始态，下一帧才能真正播放入场动画。
     void panel.offsetWidth;
-    panel.dataset.animationRun = String(++panelAnimationRun);
     panel.classList.add('is-open');
     views[index].button.setAttribute('aria-expanded', 'true');
     views[index].button.classList.add('is-open');
-    views[index].button.classList.remove('is-detail-launch');
+    clearLaunch();
     void views[index].button.offsetWidth;
     views[index].button.classList.add('is-detail-launch');
-    const currentLaunchRun = ++nodeLaunchRun;
-    window.setTimeout(() => {
-      if (currentLaunchRun === nodeLaunchRun) views[index].button.classList.remove('is-detail-launch');
-    }, 560);
+    launchTimer = window.setTimeout(clearLaunch, 560);
     openIndex = index;
+    galaxy.refresh();
   };
 
+  // 照片比等待上限更晚到时会把卡片撑高；没有渲染循环替它纠正，这里补一次。
+  panelPhoto.addEventListener('load', () => {
+    if (openIndex < 0) return;
+    placePanel(openIndex);
+    galaxy.refresh();
+  });
+
   const openPanel = (index: number) => {
+    cancelOpening?.();
+    cancelOpening = null;
     window.clearTimeout(panelHideTimer);
     // 切换节点或在退场中重新打开时，先完整提交一次隐藏态，确保每次都从动画首帧开始。
     panel.hidden = true;
-    panel.classList.remove('is-open', 'is-closing', 'is-measuring');
+    panel.classList.remove('is-open', 'is-closing', 'is-measuring', 'is-tall');
     void panel.offsetWidth;
     const node = nodes[index];
     panel.dataset.nodeId = node.id;
@@ -368,27 +384,25 @@ export const createTimeline = (
     panel.classList.toggle('is-milestone-panel', views[index].milestone);
     panel.hidden = false;
 
-    if (!useStackedPanel) {
+    if (!useStackedPanel && !reduceMotion.matches) {
       playPanelOpen(index);
       return;
     }
 
-    // 竖屏：先隐身量高度并让位滚动，再播放动效。
-    const run = ++openRun;
+    // 竖屏：先隐身量高度并让位滚动，再播放动效。减弱动效不让位，但没有帧循环
+    // 替它纠正位置，所以桌面也要等照片有了高度再定位。
     panel.classList.add('is-measuring');
     panel.style.top = '0px';
     whenPhotoSettled(() => {
-      if (run !== openRun) return;
-      makeRoomFor(index, () => {
-        if (run !== openRun) return;
-        playPanelOpen(index);
-      });
+      if (reduceMotion.matches) playPanelOpen(index);
+      else makeRoomFor(index, () => playPanelOpen(index));
     });
   };
 
   const closePanel = (immediate = false) => {
-    // 量高度／让位滚动途中被打断：作废这一轮，把还没现身的卡片直接收掉。
-    openRun += 1;
+    // 定位、量高或让位途中被打断：作废这一轮，把还没现身的卡片直接收掉。
+    cancelOpening?.();
+    cancelOpening = null;
     if (openIndex < 0) {
       if (!panel.hidden && panel.classList.contains('is-measuring')) finishPanelClose();
       return;
@@ -416,6 +430,19 @@ export const createTimeline = (
     openPanel(index);
   };
 
+  /** 亮着的节点直接开卡；键盘落在暗处的节点、或聚焦滚动还没停时，先滚到位再开。 */
+  const activate = (index: number, fromKeyboard: boolean) => {
+    const { s, lit } = views[index];
+    const stillScrolling = focusScrollTop !== null;
+    focusScrollTop = null;
+    if (openIndex === index || (!stillScrolling && (lit || !fromKeyboard))) {
+      toggle(index);
+      return;
+    }
+    closePanel(true);
+    scrollByPixels(scrollTopFor(s) - window.scrollY, () => toggle(index));
+  };
+
   panelClose.addEventListener('click', () => {
     const previous = openIndex;
     closePanel();
@@ -423,23 +450,29 @@ export const createTimeline = (
   });
 
   document.addEventListener('pointerdown', (event) => {
-    if (openIndex < 0 || !(event.target instanceof Element)) return;
+    if ((openIndex < 0 && !cancelOpening) || !(event.target instanceof Element)) return;
     if (event.target.closest('#node-panel, .node')) return;
     closePanel();
   });
 
   window.addEventListener('scroll', () => {
-    // 让位滚动是我们自己发起的，不能让它把刚要展开的卡片收掉。
-    if (programmaticScroll) return;
-    if (openIndex >= 0) closePanel();
+    if (focusScrollTop !== null && Math.abs(window.scrollY - focusScrollTop) <= 1) focusScrollTop = null;
+    if (openIndex >= 0 && Math.abs(window.scrollY - openedAtY) > 1) closePanel();
   }, { passive: true });
 
+  // 卡片还没现身时，用户自己动手滚就是不要了；补间写的 scroll 事件分不出来源，只认手势。
+  const onUserScroll = () => {
+    focusScrollTop = null;
+    if (cancelOpening) closePanel();
+  };
+  window.addEventListener('wheel', onUserScroll, { passive: true });
+  window.addEventListener('touchmove', onUserScroll, { passive: true });
+
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && openIndex >= 0) {
-      const previous = openIndex;
-      closePanel();
-      views[previous].button.focus();
-    }
+    if (event.key !== 'Escape') return;
+    const previous = openIndex;
+    closePanel();
+    if (previous >= 0) views[previous].button.focus();
   });
 
   const update = () => {
@@ -493,5 +526,13 @@ export const createTimeline = (
     ];
   };
 
-  return { update, masks, closePanel };
+  const relayout = () => {
+    if (fitsStackedPanel() === useStackedPanel) return;
+    // 两套版式的入场动画不同，展开着换会重播一遍，先收掉。
+    closePanel(true);
+    useStackedPanel = !useStackedPanel;
+    applyPanelLayout();
+  };
+
+  return { update, masks, closePanel, relayout };
 };

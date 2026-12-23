@@ -1,0 +1,287 @@
+/* 本页不引入 global.css；以下样式只作用于这一页。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:root {
+  /*
+    手机浏览器工具栏当下遮住的那一条，由 viewport.ts 实测后写进来。
+    这一页所有可视层都是 `position: fixed; inset: 0`，铺的是**工具栏收起时**
+    的布局视口，下缘因此会被展开的工具栏压住；需要「一定在屏内」的交互元素
+    自己加上这个值，通常还要再叠一个 env(safe-area-inset-bottom)
+    —— 工具栏收起时前者归零，由后者接手让出 home 指示条。
+  */
+  --chrome-bottom: 0px;
+  --void: #03050c;
+  --ink: #f4f6ff;
+  --ink-soft: #a9b3d6;
+  --ink-faint: #6f7899;
+  --warm: #ffd9a0;
+  --teal: #7fe8d2;
+  --rose: #ff9ec0;
+  --paper: #f3e4cb;
+  --paper-deep: #e2cda9;
+  --paper-ink: #3a2b1c;
+  --paper-ink-soft: #6d5740;
+  /* 祝福页专用色，取自站主提供的纸灯参考图。 */
+  --wish-void: #0a0603;
+  --sans: 'Work Sans', 'Noto Serif SC', system-ui, sans-serif;
+  --serif: 'Noto Serif SC', 'Songti SC', serif;
+  --display-script: 'Kaushan Script', 'Brush Script MT', cursive;
+  /*
+    信纸统一使用 OFL 1.1 的悠哉字体：比文楷更圆、更松弛，也更接近 Hannotate
+    的可爱手写气质。Apple / Windows / Android 使用同一份自托管子集。
+  */
+  --hand: 'Yozai', var(--serif);
+}
+
+@property --letter-cut {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--void);
+}
+
+/*
+  移动端的三条硬性设置，桌面上完全无感：
+
+  - text-size-adjust：Android Chrome 的「字体自动放大」会挑窄容器里的正文
+    自行加大字号。信纸的分页是按实测高度算的，字一被放大页数就全错。
+  - tap-highlight：Android 上每次点按都闪一块蓝底，深空与信纸上都很脏。
+  - overscroll-behavior：Android Chrome 在页首继续下拉会触发下拉刷新。
+    第一幕正好停在页首，随手一划整页就重载了。
+*/
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+/*
+  所有按钮统一去掉双击缩放的等待与长按选中：
+  触屏上按钮被当作文字长按会弹出选择菜单，翻页折角尤其容易碰上。
+*/
+button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body {
+  color: var(--ink);
+  font-family: var(--serif);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* 开场聚拢与翻面期间锁滚动。html 才是滚动容器。 */
+html.is-intro,
+html.is-flipped {
+  overflow: hidden;
+}
+
+/* 约 4.8 屏：第一幕 1 屏 + 时间线 11 节点。 */
+#scroll-spacer {
+  height: 480vh;
+}
+
+#flip-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+
+#flip-inner {
+  position: absolute;
+  inset: 0;
+}
+
+#face-front,
+#face-back {
+  position: absolute;
+  inset: 0;
+}
+
+/* 星门穿越：正面与背面在光流最盛的一帧交换，用户看不到这次硬切。 */
+#face-front.is-gone {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#face-back {
+  opacity: 0;
+  pointer-events: none;
+  /* 从光流深处落下来：略大一点点，收到 1 时正好「落定」。 */
+  transform: scale(1.07);
+}
+
+#face-back.is-present {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+  transition:
+    opacity 620ms cubic-bezier(0.22, 0.61, 0.24, 1),
+    transform 760ms cubic-bezier(0.18, 0.66, 0.22, 1);
+}
+
+/* 穿越途中主界面的 DOM 覆盖层必须先撤走：它们跟着相机走会满屏乱飞。 */
+html.is-warping #act-one,
+html.is-warping #timeline-nodes,
+html.is-warping #memory-stream,
+html.is-warping #wish-button,
+html.is-warping #scroll-hint,
+html.is-warping #node-panel {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 240ms ease-out;
+}
+
+/*
+  星门穿梭的暖金光流。**刻意不洗白**：洗白会把青绿与暖金一起抹平，
+  而这一段的主角就是银河自己的粒子。所以这一层只在最里侧给一点点
+  接近白的高光，外围整个交给暖金，青绿由粒子本身保留。
+  圆心由脚本钉在星门上，--flash-scale 按墙钟推进。
+*/
+#gate-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle calc(var(--flash-scale, 0) * 46vmax) at var(--flash-x, 50%) var(--flash-y, 50%),
+    rgba(255, 246, 216, 0.96) 0%,
+    rgba(255, 205, 120, 0.9) 18%,
+    rgba(255, 150, 46, 0.72) 40%,
+    rgba(226, 108, 30, 0.4) 62%,
+    rgba(3, 5, 12, 0) 84%
+  );
+}
+
+#galaxy,
+.fallback-sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ambient-twinkles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 虚拟天幕：比视口高，靠 --sky-drift 随滚动缓慢上移，读作远天的视差。
+   不加这一层的话星点会钉死在 fixed 视口上，像贴在玻璃上的贴图。 */
+.ambient-sky {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  transform: translate3d(0, calc(var(--sky-drift, 0) * -120vh), 0);
+}
+
+.ambient-twinkle {
+  --twinkle-color: 244, 246, 255;
+  position: absolute;
+  left: var(--twinkle-left);
+  top: var(--twinkle-top);
+  width: var(--twinkle-size);
+  height: var(--twinkle-size);
+  opacity: 0;
+  animation: ambient-twinkle var(--twinkle-duration) ease-in-out var(--twinkle-delay) infinite;
+}
+
+.ambient-twinkle.is-dot {
+  border-radius: 50%;
+  background: rgb(var(--twinkle-color));
+  box-shadow: 0 0 4px rgba(var(--twinkle-color), 0.7);
+}
+
+/* 四角星复用节点那条自绘 ✦ 路径，不用会随字体变化的字符。 */
+.ambient-twinkle.is-star svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: rgb(var(--twinkle-color));
+  filter: drop-shadow(0 0 3px rgba(var(--twinkle-color), 0.6));
+}
+
+.ambient-twinkle-1 {
+  --twinkle-color: 127, 232, 210;
+}
+
+.ambient-twinkle-2 {
+  --twinkle-color: 255, 217, 160;
+}
+
+/* 亮起的时间窗要有约 40%，短到 11% 就几乎看不见；峰值则收敛到「微微闪耀」。 */
+@keyframes ambient-twinkle {
+  0%,
+  100% {
+    opacity: 0.14;
+    transform: scale(0.85);
+  }
+  22% {
+    opacity: 0.42;
+  }
+  40% {
+    opacity: 0.82;
+    transform: scale(1.16);
+  }
+  58% {
+    opacity: 0.4;
+  }
+  78% {
+    opacity: 0.18;
+    transform: scale(0.9);
+  }
+}
+
+/* WebGL 不可用时的静态深空，避免留下纯黑空白。 */
+.fallback-sky {
+  display: none;
+  background:
+    radial-gradient(60% 40% at 50% 28%, rgba(60, 128, 128, 0.22), transparent 70%),
+    radial-gradient(120% 90% at 50% 40%, #071018, var(--void) 72%);
+}
+
+.webgl-fallback #galaxy {
+  display: none;
+}
+
+.webgl-fallback .fallback-sky {
+  display: block;
+}
+
+main {
+  position: absolute;
+  inset: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

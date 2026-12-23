@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { toPublicAssetUrl } from './gallery.js';
+import { toPublicAssetUrl } from './assets.js';
 
 // Content bridge: convert the Markdoc-style tags the content uses into
 // ordinary mdast nodes that Astro's Markdown renderer understands.
@@ -95,7 +95,7 @@ function parseAttributes(source) {
   return attributes;
 }
 
-function sharedImageNode(node, registry) {
+function sharedImageNode(node, getRegistry, onMissingImage) {
   if (
     node?.type !== 'paragraph' ||
     node.children?.length !== 1 ||
@@ -107,8 +107,9 @@ function sharedImageNode(node, registry) {
   const tag = SHARED_IMAGE_TAG.exec(node.children[0].value);
   if (!tag) return undefined;
   const attributes = parseAttributes(tag[1]);
-  const asset = registry.get(attributes.image);
+  const asset = getRegistry().get(attributes.image);
   if (!asset) {
+    onMissingImage?.(attributes.image);
     // A registry entry may be retired independently from an article. Keep
     // the article buildable and omit only the missing image; the dedicated
     // reference QA reports the stale slug with its source location.
@@ -135,14 +136,14 @@ function lastTextNode(node) {
   return current && current.type === 'text' ? current : null;
 }
 
-function transform(node, sharedImages) {
+function transform(node, getRegistry, onMissingImage) {
   if (!Array.isArray(node.children)) return;
 
   const result = [];
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
 
-    const image = sharedImageNode(child, sharedImages);
+    const image = sharedImageNode(child, getRegistry, onMissingImage);
     if (image) {
       result.push(image);
       continue;
@@ -183,15 +184,20 @@ function transform(node, sharedImages) {
       }
     }
 
-    transform(child, sharedImages);
+    transform(child, getRegistry, onMissingImage);
     result.push(child);
   }
 
   node.children = result;
 }
 
-export default function remarkMarkdocTable() {
+/** @param {{ onMissingImage?: (name: string | undefined) => void }} [options] 遇到没有登记的共享图片时通知（QA 用）。 */
+export default function remarkMarkdocTable({ onMissingImage } = {}) {
   return (tree) => {
-    transform(tree, loadSharedImages());
+    // 遇到第一个共享图片标签才读登记表；每篇各读一次，不跨文档缓存。
+    // Astro 自己还按正文缓存渲染结果：只改登记、不改正文时要重启 dev 并加
+    // `--force`；生产构建一直带 `--force`。
+    let registry;
+    transform(tree, () => (registry ??= loadSharedImages()), onMissingImage);
   };
 }

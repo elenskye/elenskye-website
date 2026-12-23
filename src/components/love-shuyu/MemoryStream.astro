@@ -1,0 +1,59 @@
+---
+// 站主另行提供的 42 张 love-memory 照片，不与时间线节点素材混用。奇偶拆成
+// 两条反向轨道，每条在 DOM 中只复制一次来完成无缝循环。
+const memoryPhotos = Array.from(
+  { length: 42 },
+  (_, index) => `/love-shuyu/memories/${String(index + 1).padStart(2, '0')}.jpg`,
+);
+const memoryLanes = [
+  memoryPhotos.filter((_, index) => index % 2 === 0),
+  memoryPhotos.filter((_, index) => index % 2 === 1),
+];
+
+// 方案四的前景星屑：主 WebGL 银河在照片后方，这组稀疏光点从照片前方掠过，
+// 两层一起制造照片悬浮在星河中的纵深。分布固定，刷新不会跳位。
+const memoryGlints = Array.from({ length: 26 }, (_, index) => ({
+  left: `${(5 + index * 37) % 94}%`,
+  top: `${(9 + index * 53) % 84}%`,
+  size: index % 6 === 0 ? 5 : 1.5 + (index % 3),
+  delay: `-${((index * 1.37) % 12).toFixed(2)}s`,
+  duration: `${(10.5 + (index * 1.91) % 9).toFixed(2)}s`,
+  drift: `${((index % 5) - 2) * 12}px`,
+  tone: index % 3 === 0 ? 'warm' : 'teal',
+  star: index % 6 === 0,
+}));
+---
+
+{/* 第二幕尽头：星雾溶边双轨 + 星河漂浮层。照片保持完整比例，脚本只在接近
+  银河末端时才挂载 love-memory 资源；整层是装饰性回望，不重复读出内容。 */}
+<section id="memory-stream" aria-hidden="true">
+  {memoryLanes.map((lane, laneIndex) => (
+    <div class:list={['memory-lane', `memory-lane-${laneIndex + 1}`]}>
+      <div class="memory-track">
+        {[0, 1].map((copyIndex) => (
+          <div class="memory-sequence" aria-hidden={copyIndex === 1 ? 'true' : undefined}>
+            {lane.map((photo, photoIndex) => (
+              <span class="memory-cell" style={`--line-delay:-${(photoIndex * 0.47 + laneIndex * 0.8).toFixed(2)}s`}>
+                <img
+                  class="memory-photo"
+                  data-memory-src={photo}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                />
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  ))}
+  <div class="memory-foreground" aria-hidden="true">
+    {memoryGlints.map((glint) => (
+      <span
+        class:list={['memory-glint', glint.star && 'is-star', `is-${glint.tone}`]}
+        style={`--glint-left:${glint.left};--glint-top:${glint.top};--glint-size:${glint.size}px;--glint-delay:${glint.delay};--glint-duration:${glint.duration};--glint-drift:${glint.drift}`}
+      />
+    ))}
+  </div>
+</section>

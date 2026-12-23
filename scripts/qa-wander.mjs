@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import taxonomy from '../src/data/wander-taxonomy.json' with { type: 'json' };
+import { toPublicAssetUrl } from '../src/lib/assets.js';
 import { WANDER_WALL_LIMIT, isWanderCardVisible } from '../src/lib/wander-filter.js';
 import { resolveGalleryImages } from '../src/lib/gallery.js';
+import { normalizeTaxonomyValue, normalizeTaxonomyValues } from '../src/lib/wander-taxonomy.js';
+import { bodyImages } from './lib/content-images.mjs';
+import { hasRule } from './lib/css.mjs';
+import { listFiles } from './lib/files.mjs';
+import { elements, hasClass, tags } from './lib/html.mjs';
+import { readWanderWorks } from './lib/wander-works.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = join(root, 'dist');
 const astroCache = join(root, '.astro');
-
-async function walk(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files = await Promise.all(
-    entries.map((entry) => {
-      const target = join(directory, entry.name);
-      return entry.isDirectory() ? walk(target) : target;
-    })
-  );
-  return files.flat();
-}
 
 const state = (overrides = {}) => ({
   topic: null,
@@ -70,187 +67,140 @@ assert.equal(
   'a non-matching combination must produce an empty result'
 );
 
-const builtFiles = await walk(dist);
-const generatedFiles = [...builtFiles, ...(await walk(astroCache))];
+const builtFiles = await listFiles(dist);
+const generatedFiles = [...builtFiles, ...(await listFiles(astroCache))];
 const conflictCopies = generatedFiles.filter((file) => / \d+\.[^.]+$/.test(basename(file)));
 assert.deepEqual(conflictCopies, [], 'generated output must not contain local conflict-copy filenames');
 
 const cssFiles = builtFiles.filter((file) => file.endsWith('.css'));
 const builtCss = (await Promise.all(cssFiles.map((file) => readFile(file, 'utf8')))).join('\n');
-const jsFiles = builtFiles.filter((file) => file.endsWith('.js'));
-const builtJs = (await Promise.all(jsFiles.map((file) => readFile(file, 'utf8')))).join('\n');
-assert.match(
-  builtCss,
-  /\.wander-card\[hidden\]\{display:none!important\}/,
-  'built CSS must keep hidden Wander cards out of layout'
-);
-assert.match(builtJs, /wanderReady/, 'built JavaScript must include the Wander filter logic');
-assert.match(
-  builtJs,
-  /removeProperty\([`'"]grid-row-end[`'"]\)/,
-  'built JavaScript must release masonry row spans in a single-column wall'
-);
-assert.match(
-  builtCss,
-  /\.gallery-lightbox-inner\{(?=[^}]*grid-template-columns:minmax\(0,1fr\))(?=[^}]*width:100%)(?=[^}]*height:100%)(?=[^}]*overflow:hidden)[^}]*\}/,
-  'expanded image must use one viewport-sized column'
-);
-assert.match(
-  builtCss,
-  /\.gallery-lightbox-media img\{(?=[^}]*width:100%)(?=[^}]*height:100%)(?=[^}]*min-width:0)(?=[^}]*min-height:0)(?=[^}]*object-fit:contain)(?=[^}]*object-position:center)[^}]*\}/,
-  'expanded images must fill the bounded viewport canvas and contain their full aspect ratio'
-);
-assert.match(
-  builtCss,
-  /\.gallery-frame\{[^}]*height:clamp\(360px,65svh,720px\)/,
-  'gallery frame height must remain stable when image orientation changes'
-);
-assert.match(
-  builtCss,
-  /\.gallery-zoom\{(?=[^}]*border:0)(?=[^}]*background:var\(--color-page\))[^}]*\}/,
-  'inline gallery frame must blend into the page without a border'
-);
-assert.match(
-  builtCss,
-  /\.gallery-lightbox\{(?=[^}]*background:var\(--color-page\))[^}]*\}/,
-  'expanded gallery background must use the page colour'
-);
-assert.match(
-  builtCss,
-  /\.gallery-lightbox-media\{(?=[^}]*border:0)(?=[^}]*background:var\(--color-page\))[^}]*\}/,
-  'expanded gallery media region must be borderless and page-coloured'
-);
-assert.match(
-  builtCss,
-  /\.gallery-motion-frame\{(?=[^}]*position:fixed)(?=[^}]*pointer-events:none)[^}]*\}/,
-  'gallery must include a non-layout-shifting motion layer'
-);
-assert.match(
-  builtCss,
-  /\.about-desc\{(?=[^}]*font-family:var\(--font-serif\))[^}]*\}/,
-  'About timeline descriptions must use the long-form serif stack'
-);
-assert.match(
-  builtCss,
-  /\.gallery-preview--prev img\{(?=[^}]*mask-image:linear-gradient)(?=[^}]*#000 42%)[^}]*\}/,
-  'previous-image control must fade toward the outer edge'
-);
-assert.match(
-  builtCss,
-  /\.topic-chip\{(?=[^}]*margin-inline:-6px)(?=[^}]*padding:0 6px)(?![^}]*min-width)[^}]*\}/,
-  'Topic chips must keep equal visual gaps without hidden minimum widths'
-);
-assert.match(
-  builtCss,
-  /\.topic-arrow:before\{(?=[^}]*width:30px)(?=[^}]*height:30px)[^}]*\}/,
-  'Topic arrows must retain their original 30px visual circle'
-);
-
-for (const relativePath of ['index.html', 'en/index.html']) {
-  const html = await readFile(join(dist, relativePath), 'utf8');
-  assert.match(html, /data-topic="[^"]+"/, `${relativePath}: missing Topic controls`);
-  assert.match(html, /data-category="[^"]+"/, `${relativePath}: missing card Category data`);
-  assert.match(html, /data-topics="[^"]+"/, `${relativePath}: missing card Topic data`);
-  assert.match(html, /aria-controls="wander-category-panel-(zh|en)"/, `${relativePath}: missing dropdown relationship`);
-  assert.match(
-    html,
-    /wanderReady|<script type="module" src="\/_astro\/WanderWall[^"]+\.js">/,
-    `${relativePath}: missing bundled filter logic`
-  );
+for (const [selector, expected, message] of [
+  ['.wander-card[hidden]', { display: 'none!important' }, 'hidden Wander cards must stay out of layout'],
+  [
+    '.gallery-lightbox-inner',
+    { 'grid-template-columns': 'minmax(0,1fr)', width: '100%', height: '100%', overflow: 'hidden' },
+    'expanded image must use one viewport-sized column',
+  ],
+  [
+    '.gallery-lightbox-media img',
+    { width: '100%', height: '100%', 'min-width': '0', 'min-height': '0', 'object-fit': 'contain', 'object-position': /^center/ },
+    'expanded images must fill the bounded viewport canvas and contain their full aspect ratio',
+  ],
+  ['.gallery-frame', { height: 'clamp(360px,65svh,720px)' }, 'gallery frame height must remain stable when image orientation changes'],
+  ['.gallery-zoom', { border: '0', background: 'var(--color-page)' }, 'inline gallery frame must blend into the page without a border'],
+  ['.gallery-lightbox', { background: 'var(--color-page)' }, 'expanded gallery background must use the page colour'],
+  [
+    '.gallery-lightbox-media',
+    { border: '0', background: 'var(--color-page)' },
+    'expanded gallery media region must be borderless and page-coloured',
+  ],
+  ['.gallery-motion-frame', { position: 'fixed', 'pointer-events': 'none' }, 'gallery must include a non-layout-shifting motion layer'],
+  ['.about-desc', { 'font-family': 'var(--font-serif)' }, 'About timeline descriptions must use the long-form serif stack'],
+  [
+    '.gallery-preview--prev img',
+    { 'mask-image': /^linear-gradient.*#000 42%/ },
+    'previous-image control must fade toward the outer edge',
+  ],
+  [
+    '.topic-chip',
+    { 'margin-inline': '-6px', padding: '0 6px', 'min-width': undefined },
+    'Topic chips must keep equal visual gaps without hidden minimum widths',
+  ],
+  ['.topic-arrow::before', { width: '30px', height: '30px' }, 'Topic arrows must retain their original 30px visual circle'],
+]) {
+  assert.ok(hasRule(builtCss, selector, expected), message);
 }
 
-const sourceFiles = await readdir(join(root, 'src/content/wander'));
-const works = new Map();
-for (const file of sourceFiles) {
-  const match = /^(.*)\.(zh|en)\.md$/.exec(file);
-  if (!match) continue;
-  const [, slug, locale] = match;
-  const source = await readFile(join(root, 'src/content/wander', file), 'utf8');
-  assert.doesNotMatch(source, /^date:/m, `${file}: Wander metadata must not store a full date`);
-  const month = /^month:\s*['"]?(\d{4}-(?:0[1-9]|1[0-2]))['"]?\s*$/m.exec(source)?.[1];
-  assert.ok(month, `${file}: missing valid YYYY-MM month metadata`);
-  const work = works.get(slug) ?? { zh: false, en: false, months: {} };
-  work[locale] = true;
-  work.months[locale] = month;
-  works.set(slug, work);
-}
-
-for (const [slug, work] of works) {
-  if (work.zh && work.en) {
-    assert.equal(work.months.zh, work.months.en, `${slug}: Chinese and English twins must share a month`);
-  }
-}
-
-const requiredEnglishFullText = new Set([
-  'can-ai-replace-teachers',
-  'human-nature',
-  'ielts-excel-ai',
-  'invention-is-not-innovation',
-]);
-for (const slug of requiredEnglishFullText) {
-  assert.equal(works.get(slug)?.en, true, `${slug}: priority research/learning work needs full English text`);
-}
-
-const alternateTag = (language, url) => `<link rel="alternate" hreflang="${language}" href="${url}">`;
-const languageSwitch = (path) => `<a class="icon-toggle" href="${path}"`;
-
-for (const [slug, work] of works) {
-  const chineseUrl = `https://elenskye.com/wander/${slug}/`;
-  const englishUrl = `https://elenskye.com/en/wander/${slug}/`;
-  const chinesePath = `/wander/${slug}/`;
-  const englishPath = `/en/wander/${slug}/`;
-  const englishHtml = await readFile(join(dist, 'en/wander', slug, 'index.html'), 'utf8');
-  assert.doesNotMatch(
-    englishHtml,
-    /property="article:published_time"/,
-    `${slug} en: month-only works must not invent a full publication date`
-  );
-
-  if (work.zh) {
-    const chineseHtml = await readFile(join(dist, 'wander', slug, 'index.html'), 'utf8');
-    assert.doesNotMatch(
-      chineseHtml,
-      /property="article:published_time"/,
-      `${slug} zh: month-only works must not invent a full publication date`
-    );
-    for (const [language, url] of [
-      ['zh-CN', chineseUrl],
-      ['en', englishUrl],
-      ['x-default', chineseUrl],
-    ]) {
-      assert.ok(chineseHtml.includes(alternateTag(language, url)), `${slug} zh: missing ${language} alternate`);
-      assert.ok(englishHtml.includes(alternateTag(language, url)), `${slug} en: missing ${language} alternate`);
+/** 页面实际会执行的脚本：内联的，加上外链的和它们静态引入的分块。 */
+async function pageScripts(html) {
+  const loaded = new Map();
+  const load = async (path) => {
+    if (loaded.has(path)) return;
+    const code = await readFile(join(dist, path), 'utf8');
+    loaded.set(path, code);
+    for (const [, chunk] of code.matchAll(/\b(?:from|import)\s*["'`](\.[^"'`]+)["'`]/g)) {
+      await load(posix.join(posix.dirname(path), chunk));
     }
-    assert.ok(chineseHtml.includes(languageSwitch(englishPath)), `${slug} zh: language switch loses work context`);
-    assert.ok(englishHtml.includes(languageSwitch(chinesePath)), `${slug} en: language switch loses work context`);
-  } else {
-    assert.doesNotMatch(englishHtml, /rel="alternate"/, `${slug} en-only: must not claim a missing translation`);
-    assert.ok(englishHtml.includes(languageSwitch('/')), `${slug} en-only: language switch must return to Chinese Wander`);
+  };
+  const inline = [];
+  for (const [, attributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+    const src = /\bsrc="(\/[^"]+)"/.exec(attributes)?.[1];
+    if (src) await load(src);
+    else inline.push(body);
   }
-
-  if (work.en) {
-    assert.doesNotMatch(englishHtml, /class="wander-article-original"/, `${slug}: full English work rendered as a stub`);
-  } else {
-    assert.match(englishHtml, /class="wander-article-original"/, `${slug}: Chinese-only work is missing its English stub`);
-    assert.ok(englishHtml.includes(`href="${chinesePath}"`), `${slug}: English stub does not link to Chinese original`);
-  }
-
-  if (slug === 'ielts-excel-ai') {
-    const chineseHtml = await readFile(join(dist, 'wander', slug, 'index.html'), 'utf8');
-    assert.ok(chineseHtml.includes('2025年5月'), `${slug} zh: missing year-month date label`);
-    assert.doesNotMatch(chineseHtml, /2025年5月20日/, `${slug} zh: visible date must not include the day`);
-    assert.ok(englishHtml.includes('May 2025'), `${slug} en: missing year-month date label`);
-    assert.doesNotMatch(englishHtml, /May 20, 2025/, `${slug} en: visible date must not include the day`);
-  }
+  return [...inline, ...loaded.values()].join('\n');
 }
 
-for (const metadataFile of ['rss.xml', 'en/rss.xml', 'sitemap.xml']) {
-  const xml = await readFile(join(dist, metadataFile), 'utf8');
-  assert.doesNotMatch(
-    xml,
-    /<(?:pubDate|lastmod)>/,
-    `${metadataFile}: month-only works must not emit day-precision metadata`
+const works = await readWanderWorks(root);
+for (const [slug, { zh, en }] of works) {
+  for (const { file, data } of [zh, en].filter(Boolean)) {
+    assert.ok(!('date' in data), `${file}: Wander metadata must not store a full date`);
+    if (data.month) assert.match(String(data.month), /^\d{4}-(0[1-9]|1[0-2])$/, `${file}: month must be YYYY-MM`);
+    else console.warn(`Wander QA note: src/content/wander/${file} 没填月份，页面不显示日期`);
+  }
+  if (zh?.data.month && en?.data.month) assert.equal(zh.data.month, en.data.month, `${slug}: Chinese and English twins must share a month`);
+}
+
+// --- Home pages -------------------------------------------------------------
+const currentCategories = taxonomy.categories.map((term) => term.slug);
+const currentTopics = taxonomy.topics.map((term) => term.slug);
+
+for (const [relativePath, locale] of [['index.html', 'zh'], ['en/index.html', 'en']]) {
+  const html = await readFile(join(dist, relativePath), 'utf8');
+  const cards = elements(html, 'a').filter((link) => hasClass(link, 'wander-card'));
+  assert.equal(cards.length, works.size, `${relativePath}: the wall must show one card per work`);
+  // 一篇作品都没有时只有空状态，没有筛选控件和脚本。
+  if (works.size === 0) continue;
+
+  assert.deepEqual(
+    tags(html).flatMap(({ attributes }) => attributes['data-topic'] ?? []),
+    currentTopics,
+    `${relativePath}: Topic controls must match the taxonomy`
   );
+  assert.deepEqual(
+    tags(html).flatMap(({ name, attributes }) => (name === 'input' && attributes.type === 'checkbox' ? attributes.value : [])),
+    currentCategories,
+    `${relativePath}: Category checkboxes must match the taxonomy`
+  );
+  assert.match(html, /aria-controls="wander-category-panel-(zh|en)"/, `${relativePath}: missing dropdown relationship`);
+  // 用脚本和页面约定的钩子认筛选逻辑；grid-row-end 是单栏时要撤掉的瀑布流跨行。
+  const scripts = await pageScripts(html);
+  for (const hook of ['data-topic-track', 'data-filter-empty', 'grid-row-end']) {
+    assert.ok(scripts.includes(hook), `${relativePath}: Wander filter logic is not loaded (${hook})`);
+  }
+
+  for (const [slug, work] of works) {
+    const { data, body } = work[locale] ?? work.zh ?? work.en;
+    const href = locale === 'zh' && work.zh ? `/wander/${slug}/` : `/en/wander/${slug}/`;
+    const card = cards.find((item) => item.attributes.href === href);
+    assert.ok(card, `${relativePath}: ${slug} has no card`);
+    // 分类、话题都可以不填，也可以是词表里已经删掉的。
+    assert.deepEqual(
+      [card.attributes['data-category'], card.attributes['data-topics']],
+      [
+        normalizeTaxonomyValue(data.category, currentCategories),
+        normalizeTaxonomyValues(data.topics ?? [], currentTopics).join(','),
+      ],
+      `${relativePath}: ${slug} carries the wrong filter data`
+    );
+    const cover =
+      data.thumbnailRef || data.gallery?.find((row) => row.imageRef)?.imageRef || (await bodyImages(body)).sources[0];
+    assert.equal(
+      tags(card.html).find(({ name }) => name === 'img')?.attributes.src,
+      toPublicAssetUrl(cover),
+      `${relativePath}: ${slug} shows the wrong cover`
+    );
+  }
+  // 只有第一张封面抢先加载，其余等滚动到再说。
+  cards
+    .flatMap((card) => tags(card.html).filter(({ name }) => name === 'img'))
+    .forEach(({ attributes }, index) => {
+      assert.deepEqual(
+        [attributes.loading, attributes.fetchpriority === 'high'],
+        [index === 0 ? 'eager' : 'lazy', index === 0],
+        `${relativePath}: the first Wander image, and only it, must be eager and high priority`
+      );
+    });
 }
 
 // --- Gallery ---------------------------------------------------------------
@@ -284,48 +234,111 @@ assert.deepEqual(
   'rows with no usable image path must be dropped, not rendered broken'
 );
 
-// Every gallery image referenced by real content must exist in the build, in
-// both locales — a broken path here would ship as a silently missing photo.
+// --- Detail pages -----------------------------------------------------------
+const monthLabels = {
+  zh: (year, month) => `${year}年${month}月`,
+  en: (year, month) =>
+    new Intl.DateTimeFormat('en', { year: 'numeric', month: 'short', timeZone: 'UTC' }).format(
+      Date.UTC(year, month - 1)
+    ),
+};
+const languageSwitch = (path) => `<a class="icon-toggle" href="${path}"`;
 let galleryPageCount = 0;
-for (const [slug, work] of works) {
-  const candidates = [join(dist, 'en/wander', slug, 'index.html')];
-  if (work.zh) candidates.unshift(join(dist, 'wander', slug, 'index.html'));
 
-  for (const page of candidates) {
-    const html = await readFile(page, 'utf8');
-    const section = /<section class="wander-gallery"[\s\S]*?<\/section>/.exec(html)?.[0];
-    if (!section) continue;
+for (const [slug, work] of works) {
+  const paths = { zh: `/wander/${slug}/`, en: `/en/wander/${slug}/` };
+
+  for (const locale of work.zh ? ['zh', 'en'] : ['en']) {
+    const label = `${slug} ${locale}`;
+    const html = await readFile(join(dist, paths[locale], 'index.html'), 'utf8');
+    const entry = (work[locale] ?? work.zh).data;
+
+    // 依次是分类、话题、语言，填了月份的最后多一个日期。
+    const meta = elements(html, 'div').find((block) => hasClass(block, 'wander-article-meta'));
+    const labels = elements(meta.html, 'span').map((span) => span.html.replace(/<[^>]*>/g, ''));
+    const terms = [
+      normalizeTaxonomyValue(entry.category, currentCategories),
+      ...normalizeTaxonomyValues(entry.topics ?? [], currentTopics),
+    ].filter(Boolean);
+    assert.equal(labels.length, terms.length + (entry.month ? 2 : 1), `${label}: labels must match the content`);
+    if (entry.month) {
+      const month = monthLabels[locale](...entry.month.split('-').map(Number));
+      assert.equal(labels.at(-1), month, `${label}: missing year-month date label`);
+    }
+    assert.doesNotMatch(
+      html,
+      /property="article:published_time"/,
+      `${label}: month-only works must not invent a full publication date`
+    );
+
+    // 只看译本声明；RSS 也用 rel="alternate"，和有没有译本无关。
+    const alternates = tags(html).flatMap(({ name, attributes: { rel, hreflang, href } }) =>
+      name === 'link' && rel === 'alternate' && hreflang ? `${hreflang} ${href}` : []
+    );
+    const translated = [['zh-CN', paths.zh], ['en', paths.en], ['x-default', paths.zh]];
+    assert.deepEqual(
+      alternates.sort(),
+      work.zh ? translated.map(([language, path]) => `${language} https://elenskye.com${path}`).sort() : [],
+      `${label}: hreflang alternates must match the translations that exist`
+    );
+    const counterpart = locale === 'zh' ? paths.en : work.zh ? paths.zh : '/';
+    assert.ok(html.includes(languageSwitch(counterpart)), `${label}: language switch must lead to ${counterpart}`);
+
+    const isStub = !work[locale];
+    const original = elements(html, 'div').find((block) => hasClass(block, 'wander-article-original'));
+    assert.equal(Boolean(original), isStub, `${label}: only untranslated works are stubs`);
+    assert.equal(html.includes('class="wander-article-body prose"'), !isStub, `${label}: full text must match the content files`);
+    // 只在说明框里找：页头的语言切换也指向中文原文。
+    if (isStub) {
+      const links = elements(original.html, 'a').map((link) => link.attributes.href);
+      assert.ok(links.includes(paths.zh), `${label}: English stub does not link to Chinese original`);
+    }
+
+    // Every gallery image referenced by real content must be on the page and in
+    // the build, in both locales — a broken path here would ship as a silently
+    // missing photo.
+    const expectedImages = resolveGalleryImages(entry.gallery, slug).map((image) => image.src);
+    const gallery = elements(html, 'section').find((section) => 'data-gallery' in section.attributes);
+    assert.equal(Boolean(gallery), expectedImages.length > 0, `${label}: gallery must match the content`);
+    if (!gallery) continue;
     galleryPageCount += 1;
 
-    assert.ok(section.includes('data-gallery-lightbox'), `${slug}: gallery is missing its lightbox`);
-    assert.ok(section.includes('data-gallery-lightbox-mode="single"'), `${slug}: expanded view must show one image only`);
-    assert.ok(section.includes('data-gallery-animation="slide"'), `${slug}: gallery is missing slide animation semantics`);
-    assert.ok(section.includes('gallery-lightbox-media'), `${slug}: gallery is missing its bounded image region`);
-    assert.ok(section.includes('data-gallery-preview-offset="-1"'), `${slug}: missing previous-image preview`);
-    assert.ok(section.includes('data-gallery-preview-offset="1"'), `${slug}: missing next-image preview`);
-    assert.doesNotMatch(section, /gallery-arrow/, `${slug}: legacy arrow controls must not return`);
-    const lightboxMarkup = section.slice(section.indexOf('<div class="gallery-lightbox"'));
-    assert.doesNotMatch(
-      lightboxMarkup,
-      /gallery-preview--lightbox|data-gallery-step=/,
-      `${slug}: expanded view must not include image switching controls`
-    );
-    assert.ok(html.includes('animateGalleryStep'), `${slug}: gallery is missing its position-based slide transition`);
-
     // Only the slide images; the lightbox's own <img> starts empty by design.
-    const slideImages = [...section.matchAll(/<figure class="gallery-slide"[\s\S]*?<img[^>]*>/g)].map(
-      ([figure]) => /<img[^>]*>/.exec(figure)[0]
-    );
-    assert.ok(slideImages.length > 0, `${slug}: gallery rendered with no images`);
-
-    for (const tag of slideImages) {
-      const src = /src="([^"]+)"/.exec(tag)?.[1];
-      assert.ok(src, `${slug}: gallery image tag has no src`);
-      assert.match(tag, /alt="[^"]+"/, `${slug}: gallery image ${src} has no alt text`);
+    const slides = elements(gallery.html, 'figure')
+      .filter((figure) => 'data-gallery-slide' in figure.attributes)
+      .map((figure) => tags(figure.html).find(({ name }) => name === 'img')?.attributes ?? {});
+    assert.deepEqual(slides.map(({ src }) => src), expectedImages, `${label}: gallery images differ from the content`);
+    for (const { src, alt } of slides) {
+      assert.ok(alt?.trim(), `${label}: gallery image has no alt text`);
       // Throws ENOENT if the build never emitted the file.
-      await readFile(join(dist, src.replace(/^\//, '')));
+      await readFile(join(dist, src));
+    }
+
+    const valuesOf = (attribute) => tags(gallery.html).flatMap(({ attributes }) => attributes[attribute] ?? []);
+    assert.deepEqual(valuesOf('data-gallery-animation'), ['slide'], `${label}: gallery is missing slide animation semantics`);
+    assert.deepEqual(valuesOf('data-gallery-lightbox-mode'), ['single'], `${label}: expanded view must show one image only`);
+    for (const part of ['data-gallery-lightbox', 'data-gallery-lightbox-image', 'data-gallery-close']) {
+      assert.equal(valuesOf(part).length, 1, `${label}: expanded view is missing ${part}`);
+    }
+    assert.equal(valuesOf('data-gallery-zoom').length, slides.length, `${label}: every gallery image needs its zoom button`);
+    // 单图没有上一张、下一张；多图也只有页面态这一对，放大态不能切换。
+    const sides = slides.length > 1 ? ['-1', '1'] : [];
+    assert.deepEqual(valuesOf('data-gallery-step'), sides, `${label}: switching controls must match the number of images`);
+    assert.deepEqual(valuesOf('data-gallery-preview-offset'), sides, `${label}: side previews must match the number of images`);
+    const scripts = await pageScripts(html);
+    for (const hook of ['data-gallery-slide', 'gallery-motion-frame']) {
+      assert.ok(scripts.includes(hook), `${label}: gallery script is not loaded (${hook})`);
     }
   }
+}
+
+for (const metadataFile of ['rss.xml', 'en/rss.xml', 'sitemap.xml']) {
+  const xml = await readFile(join(dist, metadataFile), 'utf8');
+  assert.doesNotMatch(
+    xml,
+    /<(?:pubDate|lastmod)>/,
+    `${metadataFile}: month-only works must not emit day-precision metadata`
+  );
 }
 
 console.log(

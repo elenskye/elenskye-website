@@ -10,11 +10,11 @@ for (const root of roots) {
   const fallbackSource = root.querySelector('[data-search-documents]');
   if (!form || !input || !status || !emptyVisual || !results || !fallbackSource) continue;
 
-  let fallbackDocuments = [];
+  let fallbackDocuments;
   try {
-    fallbackDocuments = JSON.parse(fallbackSource.textContent ?? '[]');
+    fallbackDocuments = JSON.parse(fallbackSource.textContent ?? '');
   } catch {
-    fallbackDocuments = [];
+    // 留空：和「有效但没有文档」区分开，搜索时报错而不是报零结果。
   }
 
   let pagefindPromise;
@@ -35,6 +35,12 @@ for (const root of roots) {
       return pagefind;
     })();
     return pagefindPromise;
+  };
+  // 不记住失败，下一次搜索重试。索引没取到时 init() 照样成功，要到 search() 才
+  // 报错，坏掉的实例又留在模块里，得销毁了才会重新取。
+  const resetPagefind = () => {
+    pagefindPromise?.then((pagefind) => pagefind.destroy()).catch(() => {});
+    pagefindPromise = undefined;
   };
 
   const updateQueryUrl = (query) => {
@@ -62,7 +68,7 @@ for (const root of roots) {
     const normalizedQuery = query.normalize('NFKC').toLocaleLowerCase();
     const terms = normalizedQuery.split(/\s+/).filter(Boolean);
     return fallbackDocuments
-      .map((document) => {
+      ?.map((document) => {
         const title = document.title.normalize('NFKC').toLocaleLowerCase();
         const haystack = `${document.title} ${document.text}`.normalize('NFKC').toLocaleLowerCase();
         if (!terms.every((term) => haystack.includes(term))) return undefined;
@@ -103,6 +109,8 @@ for (const root of roots) {
   };
 
   const runSearch = async () => {
+    window.clearTimeout(timer);
+    results.inert = false;
     const query = input.value.trim();
     const currentRequest = ++requestId;
     updateQueryUrl(query);
@@ -124,6 +132,8 @@ for (const root of roots) {
       if (currentRequest !== requestId) return;
       data = await Promise.all(response.results.slice(0, 20).map((result) => result.data()));
     } catch {
+      if (currentRequest !== requestId) return;
+      resetPagefind();
       data = searchFallback(query);
     }
     if (currentRequest !== requestId) return;
@@ -146,13 +156,16 @@ for (const root of roots) {
   };
 
   const scheduleSearch = () => {
+    // 旧查询立即作废，不等防抖结束；屏幕上还是上一次的结果，先不让点、不让聚焦。
+    requestId += 1;
+    showLoadingVisual(false);
+    results.inert = true;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void runSearch(), 180);
   };
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    window.clearTimeout(timer);
     void runSearch();
   });
   input.addEventListener('input', scheduleSearch);
@@ -161,7 +174,7 @@ for (const root of roots) {
       input.value = '';
       void runSearch();
     }
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' && !results.inert) {
       const firstResult = results.querySelector('a');
       if (firstResult) {
         event.preventDefault();

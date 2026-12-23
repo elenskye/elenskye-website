@@ -4,7 +4,16 @@ export const requireElement = <T extends HTMLElement>(id: string) => {
   return element as T;
 };
 
-export const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const REDUCE_MOTION = '(prefers-reduced-motion: reduce)';
+export const reduceMotion = window.matchMedia(REDUCE_MOTION);
+
+/**
+ * 偏好在会话中途改变时回调。监听必须挂在单独一份 MediaQueryList 上：
+ * Chrome 里 `.matches` 一旦先被读到新值，同一个对象就不再派发 change，
+ * 而渲染循环每帧都在读上面那份。
+ */
+export const onReduceMotionChange = (callback: () => void) =>
+  window.matchMedia(REDUCE_MOTION).addEventListener('change', callback);
 
 export const TAU = Math.PI * 2;
 
@@ -13,11 +22,6 @@ export const BEIJING_OFFSET_MS = 8 * 3_600_000;
 
 export const clamp = (value: number, min: number, max: number) =>
   value < min ? min : value > max ? max : value;
-
-export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-
-/** 平滑收尾，用于开场聚拢与滚动跟随。 */
-export const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 /** 确定性伪随机，保证每次刷新银河形状一致。 */
 export const mulberry32 = (seed: number) => () => {

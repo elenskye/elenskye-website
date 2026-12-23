@@ -1,15 +1,5 @@
 ---
-import {
-  BookOpen,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Flag,
-  Image,
-  PenLine,
-  Route,
-  type AstroComponent,
-} from '@lucide/astro';
+import { ChevronDown, ChevronLeft, ChevronRight, Route } from '@lucide/astro';
 import { filterBarCopy, wanderCategories, wanderTopics, type Locale } from '../data/site';
 import { WANDER_WALL_LIMIT } from '../lib/wander-filter.js';
 import type { WanderCard } from '../lib/wander';
@@ -24,11 +14,12 @@ interface Props {
   cards: WanderCard[];
   emptyText: string;
   locale: Locale;
-  categoryCounts: Record<string, number>;
 }
 
-const { cards, emptyText, locale, categoryCounts } = Astro.props;
+const { cards, emptyText, locale } = Astro.props;
 const copy = filterBarCopy[locale];
+// 从本页全部卡片数（含上限外隐藏的），数字才等于选中该类别后真能筛出的张数。
+const countInCategory = (slug: string) => cards.filter((card) => card.category === slug).length;
 
 // The wall shows the newest cards up to this cap; the rest stay hidden
 // behind an expand button.
@@ -37,22 +28,10 @@ const expandLabel = locale === 'zh' ? `展开全部（${cards.length}）` : `Sho
 const categoryPanelId = `wander-category-panel-${locale}`;
 const firstImageCardIndex = cards.findIndex((card) => Boolean(card.thumbnail));
 
-// Lucide owns generic interface icons; the custom wandering-path mark remains
-// a separate brand asset. Keys must match the Category slugs in
-// src/data/wander-taxonomy.json; an unmapped or retired slug falls back to
-// the Route icon at the call site, so this map never needs stale entries.
-const categoryIcons: Record<string, AstroComponent> = {
-  notes: PenLine,
-  project: Flag,
-  literature: BookOpen,
-  gallery: Image,
-};
-
-// Vermilion category glyphs (synced from visual-atelier into src/vendor/vermilion/)
-// replace the Lucide icon wherever the category has one; hovering or focusing
-// the card writes the glyph. Each inline glyph carries SVG masks, so the id
-// prefix is made unique per card. The travel and other glyphs stay unused until
-// the taxonomy grows.
+// Vermilion 分类图形（从 visual-atelier 同步到 src/vendor/vermilion/），悬停或聚焦
+// 卡片时写出。键要和 src/data/wander-taxonomy.json 的 Category slug 一致；没有
+// 对应图形的类别退回 Lucide 的 Route。图形里带 SVG mask，id 前缀要每张卡唯一。
+// travel 等其他图形留给以后的词表。
 const categoryGlyphs: Record<string, { name: string; html: string }> = {
   notes: { name: 'write', html: glyphWrite },
   project: { name: 'project', html: glyphProject },
@@ -109,7 +88,7 @@ const arrowLabels =
               <label class="category-option">
                 <input type="checkbox" value={category.slug} />
                 <span class="category-option-label">{category.label[locale]}</span>
-                <span class="category-option-count">{categoryCounts[category.slug] ?? 0}</span>
+                <span class="category-option-count">{countInCategory(category.slug)}</span>
               </label>
             ))}
           </div>
@@ -119,7 +98,6 @@ const arrowLabels =
         {cards.map((card, index) => {
           const variant = card.thumbnail ? 'wander-card--image' : 'wander-card--plain';
           const overflow = index >= WANDER_WALL_LIMIT;
-          const CardIcon = categoryIcons[card.category] ?? Route;
           const glyph = glyphFor(card.category, String(index), card.thumbnail ? 'wander-card-glyph wander-card-glyph--fallback' : 'wander-card-glyph');
           return (
             <a
@@ -145,7 +123,7 @@ const arrowLabels =
                     <Fragment set:html={glyph} />
                   ) : (
                     <span class="wander-card-icon wander-card-icon--fallback">
-                      <CardIcon aria-hidden="true" size={22} stroke-width={1.8} />
+                      <Route aria-hidden="true" size={22} stroke-width={1.8} />
                     </span>
                   )}
                 </>
@@ -153,7 +131,7 @@ const arrowLabels =
                 <Fragment set:html={glyph} />
               ) : (
                 <span class="wander-card-icon">
-                  <CardIcon aria-hidden="true" size={22} stroke-width={1.8} />
+                  <Route aria-hidden="true" size={22} stroke-width={1.8} />
                 </span>
               )}
               <div class="wander-card-body">

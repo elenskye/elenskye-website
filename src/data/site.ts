@@ -9,7 +9,6 @@ export const discoveryPaths: Record<'search' | 'rss', Record<Locale, string>> = 
 export const localeConfig = {
   zh: {
     lang: 'zh-CN',
-    label: '中文',
     languageTooltip: '切换语言',
     themeToggleLabel: '切换颜色模式',
     footerHeading: '笔者最近在做什么？',
@@ -17,7 +16,6 @@ export const localeConfig = {
   },
   en: {
     lang: 'en',
-    label: 'English',
     languageTooltip: 'Change Language',
     themeToggleLabel: 'Toggle color mode',
     footerHeading: 'Want to stay up to date?',
@@ -51,11 +49,11 @@ import taxonomyData from './wander-taxonomy.json';
 
 export const socialLinks: Array<{ key: string; label: string; href: string }> = socialLinksData.links;
 
-// Wander taxonomy, confirmed by the owner on 2026-07-09. Every card carries
-// exactly one Category and one or more Topics. Topics are a growing list
-// (scrollable row); Categories are the fixed kinds (dropdown with counts).
-// Formal Category pages are future post-launch work in ROADMAP.md.
-export interface WanderTerm {
+// Wander 词表，站主 2026-07-09 确认。每张卡最多一个 Category、任意个 Topic；
+// 词表里已删除的项在渲染时归一化掉，所以两者都可能为空。Topic 会一直增加
+// （横向滚动），Category 是固定的几种（下拉、带计数）。
+// 正式的 Category 页面见 ROADMAP.md。
+interface WanderTerm {
   slug: string;
   label: Record<Locale, string>;
 }
@@ -71,14 +69,13 @@ export const wanderTopics: WanderTerm[] = taxonomyData.topics.map((item) => ({
 }));
 
 export type WanderCategorySlug = string;
-export type WanderTopicSlug = string;
 
 export const filterBarCopy: Record<
   Locale,
-  { topics: string; category: string; allCategories: string; selectedSuffix: string }
+  { topics: string; allCategories: string; selectedSuffix: string }
 > = {
-  zh: { topics: '话题', category: '类别', allCategories: '全部类别', selectedSuffix: ' 类已选' },
-  en: { topics: 'Topics', category: 'Category', allCategories: 'All Categories', selectedSuffix: ' selected' },
+  zh: { topics: '话题', allCategories: '全部类别', selectedSuffix: ' 类已选' },
+  en: { topics: 'Topics', allCategories: 'All Categories', selectedSuffix: ' selected' },
 };
 
 export const navItems: Record<Locale, Array<{ key: PageKey; label: string; href: string }>> = {

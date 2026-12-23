@@ -1,0 +1,201 @@
+/* ---------------- 第二幕节点 ---------------- */
+#timeline-nodes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--serif);
+  font-size: 0.82rem;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.3;
+  transition:
+    opacity 420ms ease-out,
+    color 300ms ease;
+}
+
+.node.is-lit {
+  opacity: 1;
+  color: var(--ink);
+}
+
+/* 画面外：只做视觉隐藏，保留在 Tab 序列里，聚焦时会被滚回视野。 */
+.node.is-offscreen,
+#wish-button.is-offscreen {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.node.is-offscreen:focus-visible,
+#wish-button.is-offscreen:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.node-star-mark {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: var(--teal);
+  filter: drop-shadow(0 0 0 rgba(127, 232, 210, 0));
+  transition:
+    color 300ms ease,
+    filter 420ms ease-out;
+}
+
+.node-star-shape,
+.milestone-twin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  overflow: visible;
+  transform: translate(-50%, -50%);
+}
+
+.node-star-shape path,
+.milestone-twin path {
+  fill: currentColor;
+}
+
+.node.is-lit .node-star-mark {
+  color: var(--warm);
+  filter: drop-shadow(0 0 7px rgba(255, 217, 160, 0.78));
+}
+
+.node.is-open .node-star-mark {
+  color: var(--rose);
+  filter: drop-shadow(0 0 9px rgba(255, 158, 192, 0.82));
+}
+
+/* 三个里程碑沿用同一颗四芒星，但分别增加「初光／双星／轨道」结构。 */
+.node.is-milestone .node-star-shape {
+  width: 16px;
+  height: 16px;
+}
+
+.milestone-spark,
+.star-gate-spark {
+  position: absolute;
+  display: block;
+  background: currentColor;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+
+.milestone-spark-a {
+  right: -1px;
+  top: -1px;
+  width: 5px;
+  height: 5px;
+  opacity: 0.78;
+}
+
+.milestone-spark-b {
+  left: 0;
+  bottom: 0;
+  width: 4px;
+  height: 4px;
+  opacity: 0.58;
+}
+
+.node.milestone-confession .node-star-shape {
+  left: 1px;
+  width: 13px;
+  height: 13px;
+  transform: translateY(-50%);
+}
+
+.milestone-twin {
+  left: auto;
+  right: 1px;
+  width: 13px;
+  height: 13px;
+  transform: translateY(-50%);
+}
+
+.node.milestone-distance .node-star-shape {
+  width: 14px;
+  height: 14px;
+}
+
+.milestone-orbit {
+  position: absolute;
+  left: -1px;
+  top: 4px;
+  width: 24px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  opacity: 0.48;
+  transform: rotate(-24deg);
+}
+
+.milestone-orbit-dot {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.milestone-orbit-dot-a {
+  right: 1px;
+  top: 0;
+}
+
+.milestone-orbit-dot-b {
+  left: 1px;
+  bottom: 0;
+}
+
+.milestone-echo {
+  position: absolute;
+  inset: -4px;
+  border: 1px solid rgba(255, 217, 160, 0.68);
+  border-radius: 50%;
+  box-shadow: 0 0 10px rgba(255, 217, 160, 0.28);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.node.is-heart-echo .milestone-echo {
+  animation: milestone-echo 640ms ease-out;
+}
+
+@keyframes milestone-echo {
+  0% {
+    transform: scale(0.78);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.48;
+  }
+  100% {
+    transform: scale(1.72);
+    opacity: 0;
+  }
+}
+
+.node-date {
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 0 12px rgba(3, 5, 12, 0.95);
+}

@@ -16,7 +16,7 @@ import fontStylesheet from '../styles/fonts.css?url';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import { discoveryPaths, getAlternateLocale, getAlternatePath, getPagePath, localeConfig, type Locale, type PageKey } from '../data/site';
-import { toPublicAssetUrl } from '../lib/assets';
+import { toPublicAssetUrl } from '../lib/assets.js';
 import { stripContentIcons } from '../lib/content-icons.mjs';
 
 interface Props {
@@ -39,7 +39,6 @@ interface Props {
   ogImageSize?: { width: number; height: number };
   ogImageAlt?: string;
   ogType?: 'website' | 'article';
-  publishedTime?: Date | string;
   noindex?: boolean;
 }
 
@@ -57,7 +56,6 @@ const {
   ogImageSize,
   ogImageAlt,
   ogType = 'website',
-  publishedTime,
   noindex = false,
 } = Astro.props;
 
@@ -84,9 +82,6 @@ const resolvedOgImageAlt =
     : title);
 const ogLocale = locale === 'zh' ? 'zh_CN' : 'en_US';
 const alternateOgLocale = locale === 'zh' ? 'en_US' : 'zh_CN';
-const publishedTimeIso = publishedTime
-  ? (publishedTime instanceof Date ? publishedTime : new Date(publishedTime)).toISOString()
-  : undefined;
 ---
 
 <!doctype html>
@@ -97,14 +92,23 @@ const publishedTimeIso = publishedTime
       // Set the color mode before first paint: stored choice wins,
       // otherwise follow the system preference.
       (() => {
-        const stored = localStorage.getItem('theme');
-        const theme =
-          stored === 'light' || stored === 'dark'
-            ? stored
-            : window.matchMedia('(prefers-color-scheme: dark)').matches
-              ? 'dark'
-              : 'light';
-        document.documentElement.dataset.theme = theme;
+        const storedTheme = () => {
+          try {
+            const stored = localStorage.getItem('theme');
+            return stored === 'light' || stored === 'dark' ? stored : undefined;
+          } catch {
+            return undefined; // 浏览器禁了存储：按系统偏好。
+          }
+        };
+        const root = document.documentElement;
+        root.dataset.theme =
+          storedTheme() ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        // 别的标签页换了主题，或者后退时页面从浏览器缓存原样恢复（脚本不会重跑）。
+        const syncTheme = () => {
+          root.dataset.theme = storedTheme() ?? root.dataset.theme;
+        };
+        window.addEventListener('storage', syncTheme);
+        window.addEventListener('pageshow', syncTheme);
       })();
     </script>
     {/* Entrance motions (the Wander count badge) play once per visit; later
@@ -144,7 +148,6 @@ const publishedTimeIso = publishedTime
     {resolvedOgImageSize && <meta property="og:image:width" content={String(resolvedOgImageSize.width)} />}
     {resolvedOgImageSize && <meta property="og:image:height" content={String(resolvedOgImageSize.height)} />}
     <meta property="og:image:alt" content={resolvedOgImageAlt} />
-    {ogType === 'article' && publishedTimeIso && <meta property="article:published_time" content={publishedTimeIso} />}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />

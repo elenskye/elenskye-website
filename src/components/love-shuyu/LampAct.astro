@@ -1,0 +1,110 @@
+---
+import { copy } from '../../data/love-shuyu-copy';
+
+// 绕灯的萤火。只有 5 点，全部压到最轻：小、暗、极慢。
+//
+// 与微尘是两件事，不能合并：微尘是直线上浮的一次性轨迹，萤火是**打转的**、
+// 会明灭。三条漂移路径 × 各自的周期与相位，五点因此不会同步。
+const fireflies = [
+  { left: '16%', top: '58%', size: 2.6, dur: 26, delay: -3, pulse: 4.2, path: 0 },
+  { left: '76%', top: '32%', size: 2, dur: 31, delay: -11, pulse: 5.1, path: 1 },
+  { left: '44%', top: '16%', size: 2.4, dur: 37, delay: -19, pulse: 3.7, path: 2 },
+  { left: '84%', top: '68%', size: 1.8, dur: 29, delay: -7, pulse: 5.8, path: 1 },
+  { left: '8%', top: '36%', size: 2.2, dur: 34, delay: -15, pulse: 4.6, path: 0 },
+];
+
+// 第一幕的暖色微尘：固定分布避免刷新跳动，只让上浮相位与时长错开。
+const wishDust = Array.from({ length: 22 }, (_, index) => ({
+  left: `${(9 + index * 31) % 92}%`,
+  size: index % 4 === 0 ? 2.5 : 1.5,
+  delay: `-${((index * 2.17) % 14).toFixed(2)}s`,
+  duration: `${(13 + (index * 2.63) % 9).toFixed(2)}s`,
+  drift: `${((index % 5) - 2) * 14}px`,
+}));
+
+// 方案 A：19 颗愿望星沿灯的外缘排成一圈不闭合的星环，下方留出拉绳入口。
+// 坐标固定，既能准确保留 19 颗，也不会在刷新时跳位。
+const wishStars = Array.from({ length: 19 }, (_, index) => {
+  const angle = 140 + (260 / 18) * index;
+  const radians = (angle * Math.PI) / 180;
+  return {
+    left: `${(50 + Math.cos(radians) * 47).toFixed(2)}%`,
+    top: `${(50 + Math.sin(radians) * 43).toFixed(2)}%`,
+    size: 3.5 + (index % 4) * 0.8,
+    delay: `${(index * 0.22).toFixed(2)}s`,
+    tone: index % 3 === 0 ? 'warm' : 'teal',
+  };
+});
+---
+
+{/* 祝福页第一幕：灯 */}
+<section id="wish-act-one">
+  <header class="wish-prelude">
+    <h1 class="has-hearts">{copy.wishPreludeTitle}</h1>
+  </header>
+
+  <div class="dust" aria-hidden="true">
+    {wishDust.map((mote) => (
+      <span
+        class="dust-mote"
+        style={`--dust-left:${mote.left};--dust-size:${mote.size}px;--dust-delay:${mote.delay};--dust-duration:${mote.duration};--dust-drift:${mote.drift}`}
+      />
+    ))}
+  </div>
+
+  {/*
+    站主提供的歌词：每条轨道一次只放一个原文／译文版本，并在标题、灯、
+    提示和其他歌词之外随机寻找空位。桌面有三条错峰短句轨道，移动端只启用第一条。
+  */}
+  <div class="wish-lyrics" aria-live="off">
+    <p class="wish-lyric wish-lyric-long" id="wish-lyric-long"></p>
+    <p class="wish-lyric wish-lyric-short" id="wish-lyric-short"></p>
+    <p class="wish-lyric wish-lyric-short" id="wish-lyric-short-2"></p>
+    <p class="wish-lyric wish-lyric-short" id="wish-lyric-short-3"></p>
+  </div>
+
+  <div class="lantern-hang">
+    {/* 绕灯打转的萤火。跟着灯一起飞出去，不留在光池里。 */}
+    <div class="fireflies" aria-hidden="true">
+      {fireflies.map((fly) => (
+        <span
+          class:list={['firefly', `firefly-p${fly.path}`]}
+          style={`--fx:${fly.left};--fy:${fly.top};--fsize:${fly.size}px;--fdur:${fly.dur}s;--fdelay:${fly.delay}s;--fpulse:${fly.pulse}s`}
+        />
+      ))}
+    </div>
+
+    <span class="lantern-cord" aria-hidden="true"></span>
+
+    <div class="lantern-sway">
+      <div class="wish-nineteen" aria-hidden="true">
+        {wishStars.map((star) => (
+          <span
+            class:list={['wish-star', `wish-star-${star.tone}`]}
+            style={`--wish-left:${star.left};--wish-top:${star.top};--wish-size:${star.size}px;--wish-delay:${star.delay}`}
+          />
+        ))}
+      </div>
+      {/*
+        八面纸灯：canvas 内是八个真实三角纸面与十二根竹骨，慢转时可看见
+        正侧面依次换位。WebGL 不可用时才显示后面的静态菱形降级。
+      */}
+      <div class="lantern-stage" id="lantern-stage">
+        <canvas
+          id="lantern-3d"
+          class="lantern"
+          role="img"
+          aria-label="一盏缓慢转动的八面纸灯，灯下悬着五枚祝福挂件和一根立体拉绳"
+        ></canvas>
+        <span class="lantern-fallback" aria-hidden="true"></span>
+        {/*
+          拉绳本体已在 canvas 内做成真实圆柱、木珠与流苏。
+          这个透明原生按钮只提供指针、键盘和读屏的交互热区。
+        */}
+        <button type="button" id="lantern-pull" aria-label={copy.lanternPull}></button>
+      </div>
+    </div>
+  </div>
+
+  <p class="lantern-hint" id="lantern-hint">{copy.lanternHint}</p>
+</section>

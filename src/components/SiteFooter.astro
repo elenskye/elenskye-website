@@ -1,5 +1,5 @@
 ---
-import { BriefcaseBusiness, GitBranch, Globe2, Mail, Rss, type AstroComponent } from '@lucide/astro';
+import { Globe2, Mail, Rss, type AstroComponent } from '@lucide/astro';
 import { brandMarks, brandMarkViewBox } from '../data/brand-marks';
 import {
   discoveryPaths,
@@ -16,6 +16,9 @@ interface Props {
 }
 
 const { locale } = Astro.props;
+// 构建机器的时区不定，按北京时间取年。
+const year = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date());
+const copyrightYears = year === '2026' ? year : `2026–${year}`;
 const heading = localeConfig[locale].footerHeading;
 const browseLabel = localeConfig[locale].browseLabel;
 
@@ -34,8 +37,6 @@ const secondColumn = footerLinks.slice(6, 12);
 // (see src/data/brand-marks.ts). Everything else keeps a Lucide semantic
 // icon, so an unregistered platform still renders a sensible entry.
 const socialIcons: Record<string, AstroComponent> = {
-  github: GitBranch,
-  linkedin: BriefcaseBusiness,
   email: Mail,
 };
 ---
@@ -79,7 +80,7 @@ const socialIcons: Record<string, AstroComponent> = {
           })
         }
       </div>
-      <p class="footer-copyright">© 2026 Elen Skye</p>
+      <p class="footer-copyright">© {copyrightYears} Elen Skye</p>
     </div>
 
     <nav class="footer-columns" aria-label={browseLabel}>

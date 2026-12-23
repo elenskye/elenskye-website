@@ -2,7 +2,7 @@ import type { CollectionEntry } from 'astro:content';
 import type { Locale } from '../data/site';
 import { cardKey } from '../vendor/vermilion/og-card/card.mjs';
 import template from '../vendor/vermilion/og-card/template.json';
-import { getWanderSlug, groupWanderWorks } from './wander';
+import { getWanderSlug, getWanderTitle, groupWanderWorks } from './wander';
 
 // Per-article share images (Vermilion `og-card`): every Wander page shares a
 // PNG generated from its title at build time, by src/pages/og/[locale]/[card].png.ts.
@@ -22,10 +22,9 @@ export function listOgCards(entries: CollectionEntry<'wander'>[]) {
   const zh = entries
     .filter((entry) => entry.data.language === 'zh')
     .map((entry) => ({ locale: 'zh' as const, slug: getWanderSlug(entry), title: entry.data.title }));
-  const en = groupWanderWorks(entries).map((work) => ({
-    locale: 'en' as const,
-    slug: work.slug,
-    title: work.en?.data.title ?? work.zh?.data.englishTitle ?? work.zh?.data.title ?? '',
-  }));
+  const en = groupWanderWorks(entries).flatMap((work) => {
+    const entry = work.en ?? work.zh;
+    return entry ? [{ locale: 'en' as const, slug: work.slug, title: getWanderTitle(entry, 'en') }] : [];
+  });
   return [...zh, ...en].map(({ locale, slug, title }) => ({ locale, card: ogCardName(slug, title), title }));
 }

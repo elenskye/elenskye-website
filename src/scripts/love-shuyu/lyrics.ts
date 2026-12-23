@@ -6,7 +6,7 @@ import {
   loveShuyuShortLyrics,
   type LoveShuyuLyric,
 } from '../../data/love-shuyu-lyrics';
-import { reduceMotion, requireElement } from './dom';
+import { onReduceMotionChange, reduceMotion, requireElement } from './dom';
 
 type LyricKind = 'long' | 'short';
 
@@ -100,18 +100,11 @@ export const createWishLyrics = (): WishLyricsController => {
     return minimum + Math.random() * (maximum - minimum);
   };
 
-  const expandBounds = (bounds: Bounds, padding: number): Bounds => ({
+  const expanded = (bounds: Bounds, padding: number): Bounds => ({
     left: bounds.left - padding,
     top: bounds.top - padding,
     right: bounds.right + padding,
     bottom: bounds.bottom + padding,
-  });
-
-  const expanded = (rect: DOMRect, padding: number): Bounds => ({
-    left: rect.left - padding,
-    top: rect.top - padding,
-    right: rect.right + padding,
-    bottom: rect.bottom + padding,
   });
 
   const overlaps = (a: Bounds, b: Bounds) =>
@@ -140,7 +133,7 @@ export const createWishLyrics = (): WishLyricsController => {
       band(0.02, 0.25, 0.48),
       band(0.2, 0.72, 0.92),
       band(0.68, 1, 0.42),
-    ].map((bounds) => expandBounds(bounds, padding));
+    ].map((bounds) => expanded(bounds, padding));
 
     if (lanternCord) {
       const cord = lanternCord.getBoundingClientRect();
@@ -432,7 +425,7 @@ export const createWishLyrics = (): WishLyricsController => {
   };
 
   desktop.addEventListener('change', restartIfActive);
-  reduceMotion.addEventListener('change', restartIfActive);
+  onReduceMotionChange(restartIfActive);
   window.addEventListener('resize', restartAfterResize, { passive: true });
 
   reset();

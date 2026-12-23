@@ -1,5 +1,6 @@
 import { getCollection } from 'astro:content';
 import type { Locale } from '../data/site';
+import { stripContentIcons } from './content-icons.mjs';
 import { groupWanderWorks, makeExcerpt, toWanderCards } from './wander';
 
 export interface SearchDocument {
@@ -10,27 +11,21 @@ export interface SearchDocument {
 }
 
 export async function getSearchDocuments(locale: Locale): Promise<SearchDocument[]> {
-  const wanderEntries = await getCollection('wander');
-  const cards = toWanderCards(wanderEntries, locale);
-  const works = new Map(groupWanderWorks(wanderEntries).map((work) => [work.slug, work]));
+  // 只收本语言真有详情页的作品：只有英文的作品没有中文页，Pagefind 的中文索引里也没有它。
+  const entries = await getCollection('wander', (entry) => locale === 'en' || entry.data.language === 'zh');
+  const works = new Map(groupWanderWorks(entries).map((work) => [work.slug, work]));
 
-  return cards.map((card) => {
-    const slug = card.href.split('/').filter(Boolean).at(-1) ?? '';
-    const work = works.get(slug);
-    const entry = locale === 'zh' ? work?.zh : (work?.en ?? work?.zh);
-    const isEnglishStub = locale === 'en' && !work?.en && entry?.data.language === 'zh';
-    const bodyText = isEnglishStub
-      ? entry?.data.englishSummary ?? entry?.data.summary ?? ''
-      : makeExcerpt(entry?.body, entry?.data.language ?? locale, 20_000);
-    const excerpt = isEnglishStub
-      ? entry?.data.englishSummary ?? card.summary
-      : makeExcerpt(entry?.body, entry?.data.language ?? locale, 180) || card.summary;
+  return toWanderCards(entries, locale).map((card) => {
+    // 英文页上的中文作品没有本语言正文，只有译文摘要（已经在 card.summary 里）。
+    const entry = works.get(card.slug)?.[locale];
+    const body = entry?.body;
+    const writtenSummary = body && stripContentIcons(entry.data.summary ?? '');
 
     return {
       url: card.href,
       title: card.title,
-      excerpt,
-      text: [card.title, card.summary, card.categoryLabel, ...card.topicLabels, bodyText]
+      excerpt: makeExcerpt(body, locale, 180) || card.summary,
+      text: [card.title, card.summary, writtenSummary, card.categoryLabel, ...card.topicLabels, makeExcerpt(body, locale, 20_000)]
         .filter(Boolean)
         .join(' '),
     };

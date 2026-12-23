@@ -1,0 +1,37 @@
+/* 竖屏：展开层横向铺满，第一幕上移让出银河。 */
+@media (max-width: 719px) {
+  #act-one {
+    top: 62%;
+  }
+
+  #node-panel {
+    width: calc(100vw - 32px);
+  }
+
+  .node.is-detail-launch .node-star-mark::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: calc(100% + 1px);
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background: var(--warm);
+    box-shadow: 0 0 6px rgba(255, 217, 160, 0.7);
+    animation: node-detail-drop 480ms ease-out;
+  }
+
+  @keyframes node-detail-drop {
+    0% {
+      transform: translate(-50%, -2px);
+      opacity: 0;
+    }
+    28% {
+      opacity: 0.82;
+    }
+    100% {
+      transform: translate(-50%, 9px);
+      opacity: 0;
+    }
+  }
+}

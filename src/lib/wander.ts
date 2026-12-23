@@ -1,15 +1,14 @@
 import type { CollectionEntry } from 'astro:content';
 import { wanderCategories, wanderTopics, type Locale, type WanderCategorySlug } from '../data/site';
-import { toPublicAssetUrl } from './assets';
+import { toPublicAssetUrl } from './assets.js';
 import { resolveGalleryImages } from './gallery.js';
-import { getSharedImage } from './shared-images';
 import { getTaxonomyLabel, normalizeTaxonomyValue, normalizeTaxonomyValues } from './wander-taxonomy.js';
 import { stripContentIcons } from './content-icons.mjs';
 
 type WanderEntry = CollectionEntry<'wander'>;
 
 export interface WanderCard {
-  id: string;
+  slug: string;
   title: string;
   summary: string;
   category: WanderCategorySlug;
@@ -25,12 +24,29 @@ export interface WanderCard {
 const currentCategorySlugs = wanderCategories.map((category) => category.slug);
 const currentTopicSlugs = wanderTopics.map((topic) => topic.slug);
 
-export function getCategoryLabel(slug: string, locale: Locale): string | undefined {
-  return getTaxonomyLabel(wanderCategories, slug, locale);
+/** 一篇作品现行的分类和话题：退役的 slug 去掉，话题去重。 */
+export function getWanderTerms(entry: WanderEntry, locale: Locale) {
+  const category = normalizeTaxonomyValue(entry.data.category, currentCategorySlugs);
+  const topics = normalizeTaxonomyValues(entry.data.topics, currentTopicSlugs);
+  return {
+    category,
+    categoryLabel: getTaxonomyLabel(wanderCategories, category, locale),
+    topics,
+    topicLabels: topics.flatMap((topic) => getTaxonomyLabel(wanderTopics, topic, locale) ?? []),
+  };
 }
 
-export function getTopicLabel(slug: string, locale: Locale): string | undefined {
-  return getTaxonomyLabel(wanderTopics, slug, locale);
+// 中文作品出现在英文页时用译名和译文摘要。编辑器清空字段会留下空字符串，
+// 所以这里用 || 而不是 ??。
+const isShownInTranslation = (entry: WanderEntry, locale: Locale) => locale === 'en' && entry.data.language === 'zh';
+
+export function getWanderTitle(entry: WanderEntry, locale: Locale) {
+  return (isShownInTranslation(entry, locale) && entry.data.englishTitle) || entry.data.title;
+}
+
+/** 手写的摘要，可能带 `:name:` 图标写法；放进纯文本的地方要先过 `stripContentIcons`。 */
+export function getWanderSummary(entry: WanderEntry, locale: Locale) {
+  return (isShownInTranslation(entry, locale) && entry.data.englishSummary) || entry.data.summary || '';
 }
 
 export const languageLabels = {
@@ -69,21 +85,12 @@ export function makeExcerpt(body: string | undefined, language: 'zh' | 'en', max
   return chars.slice(0, maxChars).join('').trimEnd() + (language === 'zh' ? '……' : '…');
 }
 
-// First image referenced in a markdown body, used as an automatic card
-// thumbnail when the author hasn't set one explicitly.
-export function extractFirstImage(body: string | undefined): string | undefined {
-  if (!body) return undefined;
-  const withoutCode = body.replace(/```[\s\S]*?```/g, ' ');
-  const uploaded = /!\[[^\]]*\]\(([^)\s]+)/.exec(withoutCode);
-  const shared = /\{%\s*sharedImage\b[\s\S]*?\bimage=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')[\s\S]*?\/%\}/.exec(
-    withoutCode
-  );
-
-  if (uploaded && (!shared || uploaded.index < shared.index)) return uploaded[1];
-  if (!shared) return undefined;
-
-  const slug = (shared[1] ?? shared[2] ?? '').replace(/\\([\\"'])/g, '$1');
-  return getSharedImage(slug)?.src;
+// 正文第一张图，作者没指定封面时拿来当卡片封面。从渲染结果里取而不解析
+// Markdown 原文：代码里写的图片语法不算，sharedImage 标签认到什么程度也以
+// remark-markdoc-table.mjs 为准。
+function getFirstImage(entry: WanderEntry): string | undefined {
+  const html = entry.rendered?.html.replace(/<!--[\s\S]*?-->/g, '') ?? '';
+  return /<img\b[^>]*?\ssrc="([^"]+)"/.exec(html)?.[1].replaceAll('&#x26;', '&');
 }
 
 export interface GalleryImage {
@@ -148,23 +155,6 @@ export function groupWanderWorks(entries: WanderEntry[]): WanderWork[] {
   return [...works.values()];
 }
 
-export function getUniqueWanderCount(entries: WanderEntry[]) {
-  return groupWanderWorks(entries).length;
-}
-
-// Per-category counts over unique works (a zh/en pair counts once).
-export function getCategoryCounts(entries: WanderEntry[]) {
-  const counts: Record<string, number> = {};
-  for (const work of groupWanderWorks(entries)) {
-    const entry = work.zh ?? work.en;
-    if (!entry) continue;
-    const category = normalizeTaxonomyValue(entry.data.category, currentCategorySlugs);
-    if (!category) continue;
-    counts[category] = (counts[category] ?? 0) + 1;
-  }
-  return counts;
-}
-
 // The wall shows one card per work. Each language page prefers its own
 // version; a Chinese-only work appears on the English wall with its
 // translated title/summary, linking to the English stub page (never straight
@@ -180,37 +170,28 @@ export function toWanderCards(entries: WanderEntry[], locale: Locale): WanderCar
       return compareWanderMonths(a.entry.data.month, b.entry.data.month);
     })
     .map(({ work, entry }) => {
-      const isChineseOnlyOnEnglishPage = locale === 'en' && entry.data.language === 'zh';
-      const title =
-        isChineseOnlyOnEnglishPage && entry.data.englishTitle ? entry.data.englishTitle : entry.data.title;
+      const isStub = isShownInTranslation(entry, locale);
       // Every card auto-excerpts the opening of its own body, in its own
       // language; a hand-written `summary` is only a fallback for pieces
       // without body content. The one case with no body to excerpt is a
       // Chinese-only work shown on the English wall (a stub card) — that
       // uses the translated `englishSummary` written on the Chinese entry.
-      const summary = isChineseOnlyOnEnglishPage
-        ? stripContentIcons(entry.data.englishSummary ?? entry.data.summary ?? '')
-        : makeExcerpt(entry.body, entry.data.language) || stripContentIcons(entry.data.summary ?? '');
-      const href = isChineseOnlyOnEnglishPage ? `/en/wander/${work.slug}/` : getWanderDetailPath(entry);
-      const category = normalizeTaxonomyValue(entry.data.category, currentCategorySlugs);
-      const topics = normalizeTaxonomyValues(entry.data.topics, currentTopicSlugs);
+      const summary =
+        (!isStub && makeExcerpt(entry.body, entry.data.language)) || stripContentIcons(getWanderSummary(entry, locale));
 
       return {
-        id: entry.id,
-        title,
+        slug: work.slug,
+        title: getWanderTitle(entry, locale),
         summary,
-        category,
-        categoryLabel: getCategoryLabel(category, locale),
-        topics,
-        topicLabels: topics.flatMap((topic) => getTopicLabel(topic, locale) ?? []),
+        ...getWanderTerms(entry, locale),
         languageLabel: languageLabels[locale][entry.data.language],
         dateLabel: formatWanderMonth(entry.data.month, locale),
-        href,
+        href: isStub ? `/en/wander/${work.slug}/` : getWanderDetailPath(entry),
         // Explicit thumbnail wins, then a gallery's opening image (a gallery
         // work usually has no image in its body at all), then the first image
         // found in the piece's own body.
         thumbnail: toPublicAssetUrl(
-          entry.data.thumbnailRef ?? entry.data.gallery.find((item) => item.imageRef)?.imageRef ?? extractFirstImage(entry.body)
+          entry.data.thumbnailRef || entry.data.gallery.find((item) => item.imageRef)?.imageRef || getFirstImage(entry)
         ),
       };
     });

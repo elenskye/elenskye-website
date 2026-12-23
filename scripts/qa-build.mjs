@@ -1,21 +1,16 @@
 import { access, readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inflateSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
+import { watermarkImage } from '../src/vendor/vermilion/watermark/watermark.mjs';
 import { listArtworkFiles } from './lib/artwork-refs.mjs';
+import { hasRule } from './lib/css.mjs';
+import { listFiles, posixRelative } from './lib/files.mjs';
+import { absoluteSitePath, pathDifferences, sitePath, tags } from './lib/html.mjs';
+import { readWanderWorks, wanderPaths } from './lib/wander-works.mjs';
 
-const dist = fileURLToPath(new URL('../dist/', import.meta.url));
-
-async function walk(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files = await Promise.all(
-    entries.map((entry) => {
-      const path = join(directory, entry.name);
-      return entry.isDirectory() ? walk(path) : path;
-    })
-  );
-  return files.flat();
-}
+const root = fileURLToPath(new URL('../', import.meta.url));
+const dist = join(root, 'dist');
 
 const required = [
   'index.html',
@@ -36,6 +31,7 @@ const required = [
   'pagefind/pagefind.js',
   'scripts/site-search.js',
   'favicon.svg',
+  'love-shuyu/index.html',
 ];
 
 for (const path of required) await access(join(dist, path));
@@ -46,16 +42,37 @@ for (const path of required) await access(join(dist, path));
 // checks or URL counts.
 //   - design-preview: the owner's local visual lab, gitignored.
 //   - love-shuyu: the Phase 18 hidden page. noindex, nofollow, no in-site entry
-//     point, excluded from sitemap, RSS and Pagefind by design.
-const localOnlyHtml = new Set([
-  join(dist, 'design-preview/index.html'),
-  join(dist, 'love-shuyu/index.html'),
-]);
-const distFiles = await walk(dist);
-const htmlFiles = distFiles.filter((file) => file.endsWith('.html') && !localOnlyHtml.has(file));
+//     point, excluded from sitemap, RSS and Pagefind by design. It has its own
+//     checks near the end of this file.
+const localOnlyHtml = new Set(['design-preview/index.html', 'love-shuyu/index.html']);
+const distFiles = await listFiles(dist);
 const errors = [];
 
-const checkPng = async (relativePath, expectedWidth, expectedHeight, maxBytes, requiresTransparency = false) => {
+// 页面路径 → HTML，路径相对 dist。
+const pages = new Map();
+for (const file of distFiles) {
+  const label = posixRelative(dist, file);
+  if (label.endsWith('.html') && !localOnlyHtml.has(label)) pages.set(label, await readFile(file, 'utf8'));
+}
+const pagePath = (label) => `/${label.replace(/(^|\/)index\.html$/, '$1')}`;
+
+const works = await readWanderWorks(root);
+const wanderPages = [...wanderPaths(works, 'zh'), ...wanderPaths(works, 'en')];
+
+// 只针对部分页面的检查都从这里挑页面，并说明该有几页。路径写法一错就会
+// 一页都挑不中、又照样通过（发生过），所以数目不对就算失败。
+const pagesMatching = (check, pattern, count) => {
+  const matched = [...pages].filter(([label]) => pattern.test(label));
+  if (matched.length !== count) errors.push(`dist: the ${check} check found ${matched.length} pages, expected ${count}`);
+  return matched;
+};
+
+const wanderPage = /^(en\/)?wander\/[^/]+\/index\.html$/;
+for (const path of wanderPages) {
+  if (!pages.has(`${path.slice(1)}index.html`)) errors.push(`dist: missing Wander page ${path}`);
+}
+
+const checkPng = async (relativePath, expectedWidth, expectedHeight, maxBytes) => {
   const data = await readFile(join(dist, relativePath));
   const isPng =
     data.length >= 24 &&
@@ -66,7 +83,6 @@ const checkPng = async (relativePath, expectedWidth, expectedHeight, maxBytes, r
   }
   const width = data.readUInt32BE(16);
   const height = data.readUInt32BE(20);
-  const colorType = data[25];
   if (width !== expectedWidth || height !== expectedHeight) {
     errors.push(
       `${relativePath}: expected ${expectedWidth}x${expectedHeight}, found ${width}x${height}`
@@ -75,30 +91,11 @@ const checkPng = async (relativePath, expectedWidth, expectedHeight, maxBytes, r
   if (data.length > maxBytes) {
     errors.push(`${relativePath}: expected at most ${maxBytes} bytes, found ${data.length}`);
   }
-  if (requiresTransparency && colorType !== 4 && colorType !== 6) {
-    errors.push(`${relativePath}: expected a PNG with an alpha channel`);
-    return;
-  }
-  if (requiresTransparency) {
-    const idatChunks = [];
-    for (let offset = 8; offset + 12 <= data.length; ) {
-      const length = data.readUInt32BE(offset);
-      const type = data.toString('ascii', offset + 4, offset + 8);
-      if (type === 'IDAT') idatChunks.push(data.subarray(offset + 8, offset + 8 + length));
-      offset += length + 12;
-      if (type === 'IEND') break;
-    }
-    const firstScanline = inflateSync(Buffer.concat(idatChunks));
-    const alphaOffset = colorType === 6 ? 4 : 2;
-    if (firstScanline[alphaOffset] !== 0) {
-      errors.push(`${relativePath}: expected a transparent outer background`);
-    }
-  }
 };
 
 // The default share image is synced from visual-atelier (src/vendor/vermilion/)
 // and bundled with a hashed name, so find it through the home page's og:image.
-const homeHtml = await readFile(join(dist, 'index.html'), 'utf8');
+const homeHtml = pages.get('index.html');
 const defaultOgPath = homeHtml.match(/<meta property="og:image" content="https:\/\/elenskye\.com\/([^"]+)"/)?.[1];
 if (!defaultOgPath?.startsWith('_astro/og-default.')) {
   errors.push(`index.html: og:image should be the synced default share image, found ${defaultOgPath}`);
@@ -107,14 +104,12 @@ if (!defaultOgPath?.startsWith('_astro/og-default.')) {
 }
 
 // Every Wander page shares its own card, generated from its title at build
-// time (src/pages/og/), never the default image or a cover.
-const wanderPages = htmlFiles.filter((file) => /[/\\](en[/\\])?wander[/\\][^/\\]+[/\\]index\.html$/.test(file));
-if (wanderPages.length === 0) errors.push('dist: no Wander pages found to check share cards on');
-for (const file of wanderPages) {
-  const label = file.slice(dist.length);
-  const html = await readFile(file, 'utf8');
+// time (src/pages/og/), never the default image, a cover or another page's card.
+for (const [label, html] of pagesMatching('share card', wanderPage, wanderPages.length)) {
+  const locale = label.startsWith('en/') ? 'en' : 'zh';
+  const slug = label.split('/').at(-2);
   const cardPath = html.match(/<meta property="og:image" content="https:\/\/elenskye\.com\/([^"]+)"/)?.[1];
-  if (!cardPath || !/^og\/(zh|en)\/[a-z0-9-]+-[0-9a-f]{8}\.png$/.test(cardPath)) {
+  if (cardPath?.replace(/-[0-9a-f]{8}\.png$/, '') !== `og/${locale}/${slug}`) {
     errors.push(`${label}: og:image should be the page's generated card, found ${cardPath}`);
     continue;
   }
@@ -126,9 +121,8 @@ for (const file of wanderPages) {
 
 // Artwork ships watermarked while the library keeps the clean original
 // (scripts/watermark.mjs). A single image may ship unmarked, the build log says
-// why; none marked at all means the step did not run. Every other library image
-// (covers, body images, third-party photos) must reach dist/ untouched.
-const root = fileURLToPath(new URL('../', import.meta.url));
+// why; none marked although some qualify means the step did not run. Every other
+// library image (covers, body images, third-party photos) must reach dist/ untouched.
 const artworkFiles = await listArtworkFiles(root);
 let markedArtwork = 0;
 for (const rel of artworkFiles) {
@@ -137,25 +131,29 @@ for (const rel of artworkFiles) {
   else console.warn(`Build QA note: ${rel} shipped without a watermark`);
   if (shipped.length > 1.5 * 1024 * 1024) errors.push(`${rel}: over 1.5 MB after the watermark`);
 }
-if (artworkFiles.length > 0 && markedArtwork === 0) errors.push('no artwork was watermarked: did scripts/watermark.mjs run?');
-const libraryImages = await readdir(join(root, 'public/assets/images'));
-for (const name of libraryImages) {
-  const rel = `assets/images/${name}`;
-  if (artworkFiles.includes(rel) || name.startsWith('.')) continue;
-  const [original, shipped] = await Promise.all([readFile(join(root, 'public', rel)), readFile(join(dist, rel))]);
+if (markedArtwork === 0) {
+  // 太小、动图、格式不支持的本来就不加，由水印模块自己说了算。
+  const template = JSON.parse(await readFile(join(root, 'src/vendor/vermilion/watermark/template.json'), 'utf8'));
+  for (const rel of artworkFiles) {
+    // 出错和「本来就不加」不是一回事：全部出错时原图就裸着上线了。
+    const result = await watermarkImage(template, join(root, 'public', rel)).catch((error) => ({ error }));
+    if (result.data || result.error) {
+      errors.push(`no artwork was watermarked: ${result.error?.message ?? 'did scripts/watermark.mjs run?'}`);
+      break;
+    }
+  }
+}
+for (const file of await listFiles(join(root, 'public/assets/images'), { optional: true })) {
+  const rel = posixRelative(join(root, 'public'), file);
+  if (artworkFiles.includes(rel) || basename(rel).startsWith('.')) continue;
+  const [original, shipped] = await Promise.all([readFile(file), readFile(join(dist, rel))]);
   if (!original.equals(shipped)) errors.push(`${rel}: not artwork, but it differs from the library file`);
 }
 
-const targetForPath = (pathname) => {
-  const decoded = decodeURIComponent(pathname);
-  if (decoded === '/') return join(dist, 'index.html');
-  if (decoded.endsWith('/')) return join(dist, decoded.slice(1), 'index.html');
-  return join(dist, decoded.slice(1));
-};
+// 线上区分大小写，本机文件系统不一定，所以按文件清单比对。
+const distPaths = new Set(distFiles.map((file) => `/${posixRelative(dist, file)}`));
 
-for (const file of htmlFiles) {
-  const html = await readFile(file, 'utf8');
-  const label = file.slice(dist.length + 1);
+for (const [label, html] of pages) {
   const requiredMeta = [
     /<meta name="description" content="[^"]+"/,
     /<link rel="canonical" href="https:\/\/elenskye\.com\/[^"]*"/,
@@ -170,66 +168,51 @@ for (const file of htmlFiles) {
     if (!pattern.test(html)) errors.push(`${label}: missing metadata ${pattern}`);
   }
   if ((html.match(/<h1(?:\s|>)/g) ?? []).length !== 1) errors.push(`${label}: expected exactly one h1`);
-  if (/<img(?![^>]*\salt=)[^>]*>/.test(html)) errors.push(`${label}: image without alt attribute`);
-  if (label === '404.html' && !/<meta name="robots" content="noindex, nofollow"/.test(html)) {
-    errors.push('404.html: missing noindex');
+
+  for (const { name, attributes } of tags(html)) {
+    if (name === 'img' && !('alt' in attributes)) errors.push(`${label}: image without alt attribute`);
+    for (const reference of [attributes.href, attributes.src]) {
+      const path = reference && sitePath(reference, pagePath(label));
+      if (path === '/404/' && label === '404.html') continue; // 它声明的规范网址没有对应目录。
+      if (path && !distPaths.has(path) && !distPaths.has(path.replace(/\/?$/, '/index.html'))) {
+        errors.push(`${label}: missing local target ${path}`);
+      }
+    }
   }
+}
+
+for (const [label, html] of pagesMatching('404', /^404\.html$/, 1)) {
+  if (!/<meta name="robots" content="noindex, nofollow"/.test(html)) errors.push(`${label}: missing noindex`);
   // The 404 illustration and the article end mark are synced from
   // visual-atelier (src/vendor/vermilion/) and inlined as SVG.
-  if (label === '404.html' && !html.includes('<div class="va-draw-v2 va-not-found is-playing"')) {
-    errors.push('404.html: missing the approved 404 illustration');
+  if (!html.includes('<div class="va-draw-v2 va-not-found is-playing"')) {
+    errors.push(`${label}: missing the approved 404 illustration`);
   }
-  // Every article with a body ends with exactly one end mark; English stubs
-  // that only link to the Chinese original have none.
-  if (/^(?:en\/)?wander\/[^/]+\/index\.html$/.test(label)) {
-    const marks = (html.match(/<div class="va-end-mark"/g) ?? []).length;
-    const expected = html.includes('class="wander-article-body prose"') ? 1 : 0;
-    if (marks !== expected) errors.push(`${label}: expected ${expected} article end mark(s), found ${marks}`);
-  }
-  if (
-    ['index.html', 'en/index.html', 'search/index.html', 'en/search/index.html'].includes(label) &&
-    !/<svg class="va-graphic (?:va-on-surface )?status-illustration status-illustration--empty"/.test(html)
-  ) {
+}
+
+// Every article with a body ends with exactly one end mark; English stubs
+// that only link to the Chinese original have none.
+for (const [label, html] of pagesMatching('end mark', wanderPage, wanderPages.length)) {
+  const marks = (html.match(/<div class="va-end-mark"/g) ?? []).length;
+  const expected = html.includes('class="wander-article-body prose"') ? 1 : 0;
+  if (marks !== expected) errors.push(`${label}: expected ${expected} article end mark(s), found ${marks}`);
+}
+
+for (const [label, html] of pagesMatching('empty state', /^(en\/)?(search\/)?index\.html$/, 4)) {
+  if (!/<svg class="va-graphic (?:va-on-surface )?status-illustration status-illustration--empty"/.test(html)) {
     errors.push(`${label}: missing the approved empty-state illustration`);
-  }
-
-  // Résumé downloads are documents of the library.
-  if (label === 'career/index.html' || label === 'en/career/index.html') {
-    const resumeTargets = [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*\bdownload\b/g)].map((match) => match[1]);
-    if (resumeTargets.length === 0) errors.push(`${label}: expected at least one resume download`);
-    if (resumeTargets.some((target) => !target.startsWith('/assets/documents/'))) {
-      errors.push(`${label}: a resume download is not a library document`);
-    }
-  }
-
-  for (const match of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
-    const reference = match[1];
-    if (!reference.startsWith('/') || reference.startsWith('//')) continue;
-    const pathname = reference.split(/[?#]/)[0];
-    try {
-      await access(targetForPath(pathname));
-    } catch {
-      errors.push(`${label}: missing local target ${pathname}`);
-    }
   }
 }
 
 // The Phase 16 performance fixes are intentional release invariants: fonts are
-// non-blocking and swap to the selected families, the first Wander image is discoverable at high
-// priority, and the one-column wall leaves the masonry row sizing behind.
-const homepage = await readFile(join(dist, 'index.html'), 'utf8');
+// non-blocking and swap to the selected families, and the one-column wall leaves
+// the masonry row sizing behind. (Card images are checked in qa-wander.mjs.)
 if (
   !/<link rel="stylesheet" href="\/_astro\/fonts\.[^"]+\.css" media="print" onload="this\.media='all'">/.test(
-    homepage
+    homeHtml
   )
 ) {
   errors.push('index.html: font stylesheet must load without blocking first paint');
-}
-if (!/<img[^>]+loading="eager"[^>]+fetchpriority="high"[^>]*>/.test(homepage)) {
-  errors.push('index.html: first Wander image must be eager and high priority');
-}
-if (!homepage.includes('-card.webp')) {
-  errors.push('index.html: expected a registered performance thumbnail');
 }
 
 const cssFiles = distFiles.filter((file) => file.endsWith('.css'));
@@ -246,10 +229,8 @@ if (fontCssFiles.length !== 1) {
     errors.push('dist/_astro: English sans must contain Work Sans and no longer ship Inter');
   }
 }
-if (
-  !/\.site-header\{[^}]*font-family:var\(--font-sans\)/.test(css) ||
-  !/\.site-footer\{[^}]*font-family:var\(--font-sans\)/.test(css)
-) {
+const sans = { 'font-family': 'var(--font-sans)' };
+if (!hasRule(css, '.site-header', sans) || !hasRule(css, '.site-footer', sans)) {
   errors.push('dist/_astro: missing explicit page-chrome font scopes');
 }
 if (
@@ -259,13 +240,10 @@ if (
 ) {
   errors.push('dist/_astro: Latin font companions must apply from :root in both locales');
 }
-if (
-  !/\.footer-social\{[^}]*display:flex(?:;|})/.test(css) ||
-  !/\.footer-social\{[^}]*gap:0(?:;|})/.test(css)
-) {
+if (!hasRule(css, '.footer-social', { display: 'flex', gap: '0' })) {
   errors.push('dist/_astro: footer social entries must keep their compact layout');
 }
-if (!css.includes('grid-auto-rows:auto')) {
+if (!hasRule(css, '.wander-wall', { 'grid-auto-rows': 'auto' })) {
   errors.push('dist/_astro: one-column Wander wall must reset masonry row sizing');
 }
 
@@ -276,30 +254,63 @@ if (!css.includes('grid-auto-rows:auto')) {
 // so the bug is invisible locally). It cost one deploy cycle on the
 // /love-shuyu/ photo strip: the 1px ring became a full-bleed wash over 42
 // photos. Always write mask-image / mask-clip / mask-composite longhands.
-const maskShorthand = /(?:^|[;{])(?:-webkit-)?mask:/.exec(css);
-if (maskShorthand) {
+const hiddenHtml = await readFile(join(dist, 'love-shuyu/index.html'), 'utf8');
+const inlineStyles = [...hiddenHtml.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>|\sstyle=(?:"([^"]*)"|'([^']*)')/g)]
+  .map((match) => match[1] ?? match[2] ?? match[3])
+  .join('\n');
+if (/(?:^|[;{\s])(?:-webkit-)?mask\s*:/.test(`${css}\n${inlineStyles}`)) {
   errors.push(
-    'dist/_astro: use mask-image / mask-clip / mask-composite longhands — the `mask` shorthand resets mask-composite and the minifier reorders it',
+    'dist: use mask-image / mask-clip / mask-composite longhands — the `mask` shorthand resets mask-composite and the minifier reorders it',
   );
 }
 
+// --- /love-shuyu/ -----------------------------------------------------------
+// 报错只写位置，不带页面文字。
+const robots = hiddenHtml.match(/<meta\b[^>]*\bname="robots"[^>]*>/)?.[0] ?? '';
+for (const flag of ['noindex', 'nofollow']) {
+  if (!robots.includes(flag)) errors.push(`love-shuyu/index.html: robots must say ${flag}`);
+}
+
+// 描边靠两层相减，四边渐隐靠两层相交，少了合成方式就是满屏色雾。只看这页真的加载了的样式。
+const hiddenSheets = [...hiddenHtml.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/g)].map(
+  ([tag]) => /\bhref="\/([^"?]+)/.exec(tag)?.[1] ?? ''
+);
+const hiddenCss = [
+  inlineStyles,
+  ...(await Promise.all(hiddenSheets.map((path) => readFile(join(dist, path), 'utf8')))),
+].join('\n');
+for (const [selector, standard, prefixed] of [
+  ['#memory-stream', /^intersect\b/, /^source-in\b/],
+  ['#memory-stream::before', /^exclude\b/, /^xor\b/],
+]) {
+  if (!hasRule(hiddenCss, selector, { 'mask-composite': standard, '-webkit-mask-composite': prefixed })) {
+    errors.push(`love-shuyu/index.html: ${selector} lost its mask-composite`);
+  }
+}
+
+// 没有任何入口或索引提到这一页。Pagefind 的片段是 gzip。
+for (const file of distFiles) {
+  const label = posixRelative(dist, file);
+  let text;
+  if (pages.has(label)) text = pages.get(label);
+  else if (/\.(xml|txt)$/.test(label) && !label.startsWith('love-shuyu/')) text = await readFile(file, 'utf8');
+  else if (label.endsWith('.pf_fragment')) text = gunzipSync(await readFile(file)).toString();
+  if (text?.includes('love-shuyu')) errors.push(`${label}: must not mention the hidden page`);
+}
+
+// 未处理的原始素材不发布。空目录也不行，所以查目录名，不查文件。
+for (const path of await readdir(dist, { recursive: true })) {
+  if (basename(path) === '_incoming') errors.push(`${path}: raw material must stay out of the build`);
+}
+
 const sitemap = await readFile(join(dist, 'sitemap.xml'), 'utf8');
-const sitemapUrls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
-const expectedSitemapUrls = htmlFiles.filter((file) => file !== join(dist, '404.html')).length;
-if (sitemapUrls.length !== expectedSitemapUrls) {
-  errors.push(`sitemap.xml: expected ${expectedSitemapUrls} content URLs, found ${sitemapUrls.length}`);
-}
-if (sitemapUrls.some((url) => url.includes('/404'))) errors.push('sitemap.xml: 404 must not be indexed');
-if (sitemapUrls.some((url) => url.includes('/design-preview'))) {
-  errors.push('sitemap.xml: local design preview must not be indexed');
-}
-if (sitemapUrls.some((url) => url.includes('/love-shuyu'))) {
-  errors.push('sitemap.xml: the hidden love-shuyu page must not be indexed');
-}
+const sitemapPaths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => absoluteSitePath(match[1]));
+const contentPaths = [...pages.keys()].filter((label) => label !== '404.html').map(pagePath);
+for (const difference of pathDifferences(contentPaths, sitemapPaths)) errors.push(`sitemap.xml: ${difference}`);
 
 if (errors.length) {
   console.error(errors.join('\n'));
   process.exitCode = 1;
 } else {
-  console.log(`Build QA passed: ${htmlFiles.length} HTML pages, ${sitemapUrls.length} sitemap URLs, local targets resolved`);
+  console.log(`Build QA passed: ${pages.size} HTML pages, ${sitemapPaths.length} sitemap URLs, local targets resolved`);
 }

@@ -1,0 +1,203 @@
+/* ---------------- 银河尽头的星 ---------------- */
+#wish-button {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 12px 20px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--serif);
+  font-size: clamp(0.82rem, 3vw, 0.94rem);
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  cursor: pointer;
+  opacity: 0.35;
+  transition: opacity 480ms ease-out, color 300ms ease;
+}
+
+#wish-button.is-lit {
+  opacity: 1;
+  color: var(--ink);
+}
+
+.star-core {
+  position: relative;
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 217, 160, 0.15) 0 28%, rgba(255, 217, 160, 0) 68%);
+  color: var(--warm);
+  filter: drop-shadow(0 0 10px rgba(255, 217, 160, 0.5));
+  animation: pulse 3.2s ease-in-out infinite;
+}
+
+.star-gate-orbit {
+  position: absolute;
+  inset: 6px;
+  border: 1px solid currentColor;
+  border-right-color: transparent;
+  border-bottom-color: rgba(255, 217, 160, 0.25);
+  border-radius: 50%;
+  opacity: 0.72;
+  transform: rotate(-28deg);
+}
+
+.star-gate-orbit::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 8px;
+  width: 44px;
+  height: 22px;
+  border-top: 1px solid currentColor;
+  border-bottom: 1px solid rgba(255, 217, 160, 0.32);
+  border-radius: 50%;
+  opacity: 0.58;
+  transform: rotate(58deg);
+}
+
+.star-gate-icon {
+  position: relative;
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+  stroke: currentColor;
+}
+
+.star-gate-spark-a {
+  right: 2px;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  opacity: 0.88;
+}
+
+.star-gate-spark-b {
+  left: 4px;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  opacity: 0.58;
+}
+
+/* 心跳波抵达时的一圈扩散。单独挂在 ::after 上，
+   不去打断 .star-core 那条常驻的 pulse。 */
+.star-core::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: 0;
+}
+
+#wish-button.is-flare .star-core::after {
+  animation: flare 900ms ease-out;
+}
+
+@keyframes flare {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+#wish-button.is-birthday .star-core {
+  background: radial-gradient(circle, rgba(255, 158, 192, 0.18) 0 28%, rgba(255, 158, 192, 0) 68%);
+  color: var(--rose);
+  filter: drop-shadow(0 0 12px rgba(255, 158, 192, 0.58));
+}
+
+#wish-button.is-birthday .star-gate-orbit {
+  border-bottom-color: rgba(255, 158, 192, 0.25);
+}
+
+#wish-button.is-birthday .star-gate-orbit::before {
+  border-bottom-color: rgba(255, 158, 192, 0.32);
+}
+
+#wish-button.is-birthday {
+  color: var(--rose);
+}
+
+.star-label {
+  color: var(--warm);
+  text-shadow: 0 0 14px rgba(3, 5, 12, 0.95), 0 0 12px rgba(255, 217, 160, 0.16);
+}
+
+/*
+  文案两侧的爱心 —— 生日入口的 `.star-label` 与祝福页第一幕的标题共用。
+
+  **绝不能用 `❤`（U+2764）**：不带变体选择符时，iOS 与多数 Android 定制
+  字体都按 emoji 呈现，直接变成一颗系统红心，整行暖金当场被戳破；
+  补 U+FE0E 想要回文本形态，在这两类平台上都时灵时不灵。
+  所以爱心是这里 mask 出来的形状，底色走 currentColor：跟着文字走，
+  永远是 --warm，也不受任何 emoji 字体影响。
+
+  写成 ::before / ::after 还有一个必须的理由：生日态是靠脚本改写
+  `textContent` 切换的，爱心若在文案字符串里就会被一起刷掉；
+  伪元素不在文本节点里，改写多少次都还在。
+
+  mask 只用 longhand。简写会被生产构建的压缩器合并重排，
+  照片流那次 1px 描边糊成色雾就是这么来的。
+*/
+.has-hearts::before,
+.has-hearts::after {
+  content: '';
+  display: inline-block;
+  width: 0.86em;
+  height: 0.86em;
+  vertical-align: -0.09em;
+  background-color: currentColor;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35 10.55 20.03C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41 0.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35 10.55 20.03C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41 0.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+/* 爱心与文字之间的间距原本是文案里那个空格，改成外边距后不受字距影响。 */
+.has-hearts::before {
+  margin-right: 0.62em;
+}
+
+.has-hearts::after {
+  margin-left: 0.62em;
+}
+
+/* 标题那两颗更大，给一点和文字同源的暖光，别让它读成一枚扁平图标。 */
+.wish-prelude h1.has-hearts::before,
+.wish-prelude h1.has-hearts::after {
+  width: 0.66em;
+  height: 0.66em;
+  vertical-align: 0.02em;
+  filter: drop-shadow(0 0 14px rgba(255, 173, 65, 0.34));
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.07);
+    opacity: 1;
+  }
+}

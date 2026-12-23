@@ -79,6 +79,8 @@ interface TargetSample {
 export interface LetterDissolve {
   render: (progress: number) => void;
   seed: () => void;
+  /** 回程中窗口变了：画布与落点按新尺寸重算，粒子等比挪过去，不重抽。 */
+  resize: () => void;
   clear: () => void;
 }
 
@@ -97,6 +99,7 @@ export const createLetterDissolve = (options: {
   let stretchX = 1;
   let stretchY = 1;
   let margin = 0;
+  let lastProgress = 0;
 
   const sampleTargets = () => {
     const projected = Array.from({ length: TARGET_SAMPLES }, (_, index) => {
@@ -114,7 +117,7 @@ export const createLetterDissolve = (options: {
     });
   };
 
-  const seed = () => {
+  const measure = () => {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     const width = window.innerWidth;
     const height = window.innerHeight;
@@ -130,8 +133,13 @@ export const createLetterDissolve = (options: {
     stretchY = Math.max(1, (canvas.height / canvas.width) * 0.76);
     margin = 100 * dpr;
     sampleTargets();
+  };
 
-    // 约为旧版的两倍密度；仍按视口面积缩放，并给高分屏设上限。
+  const seed = () => {
+    measure();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    // 密度按视口面积缩放，并给高分屏设上限。
     const area = width * height;
     const count = Math.min(30000, Math.round(area / 42));
     const step = Math.max(4.9, Math.sqrt(area / count));
@@ -173,6 +181,8 @@ export const createLetterDissolve = (options: {
   };
 
   const clear = () => {
+    motes = [];
+    targets = [];
     if (!context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.globalAlpha = 1;
@@ -207,6 +217,7 @@ export const createLetterDissolve = (options: {
   const render = (progress: number) => {
     if (!context) return;
     const t = clamp(progress, 0, 1);
+    lastProgress = t;
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.globalCompositeOperation = 'source-over';
 
@@ -300,5 +311,26 @@ export const createLetterDissolve = (options: {
     context.globalCompositeOperation = 'source-over';
   };
 
-  return { render, seed, clear };
+  const resize = () => {
+    if (motes.length === 0) return;
+    const before = { width: canvas.width, height: canvas.height, min: minDimension, dpr };
+    measure();
+    const scaleX = canvas.width / before.width;
+    const scaleY = canvas.height / before.height;
+    const scaleRadius = minDimension / before.min;
+    const scaleSize = dpr / before.dpr;
+    for (const mote of motes) {
+      mote.x *= scaleX;
+      mote.vx *= scaleX;
+      mote.y *= scaleY;
+      mote.vy *= scaleY;
+      mote.radius *= scaleRadius;
+      mote.dustSize *= scaleSize;
+      mote.fragmentSize *= scaleSize;
+    }
+    // 改缓冲尺寸会清空画布，补画当前这一帧，不等下一次补间。
+    render(lastProgress);
+  };
+
+  return { render, seed, resize, clear };
 };

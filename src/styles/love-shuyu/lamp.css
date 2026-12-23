@@ -1,0 +1,734 @@
+/* ================ 祝福页 ================ */
+/* 底色是近黑，唯一的暖源是灯本身——这与参考图一致，也和主界面的深空连得上。 */
+#face-back {
+  background: radial-gradient(120% 90% at 50% 46%, #150c06 0%, var(--wish-void) 62%);
+  color: var(--paper-ink);
+  overflow: hidden;
+}
+
+/* 手工纸的纤维。整页共用一张，靠混合模式压在各层之上。 */
+.paper-grain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.16;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+#wish-act-one,
+#wish-act-two {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---------------- 第一幕：灯 ---------------- */
+#wish-act-one {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) 20px
+    calc(var(--chrome-bottom, 0px) + max(28px, env(safe-area-inset-bottom)));
+}
+
+/* 第一幕只保留站主给定的英文生日标题，灯与 19 颗愿望星仍是主视觉。 */
+.wish-prelude {
+  position: absolute;
+  z-index: 3;
+  top: max(28px, calc(env(safe-area-inset-top) + 14px));
+  left: 50%;
+  width: min(86vw, 560px);
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.wish-prelude h1 {
+  margin: 0;
+  font-family: var(--display-script);
+  font-size: clamp(1.72rem, 5.6vw, 2.5rem);
+  font-weight: 400;
+  line-height: 1.3;
+  letter-spacing: 0.025em;
+  color: var(--warm);
+  text-shadow: 0 0 20px rgba(255, 173, 65, 0.24);
+}
+
+/*
+  歌词不做卡片或底框。脚本每次在标题、灯、提示和其他歌词之外寻找随机
+  空位；长段逐行、短句逐字从墨晕里浮现，退场时整段重新晕开。
+*/
+.wish-lyrics {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 260ms ease-out;
+}
+
+.wish-lyric {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  color: rgba(239, 224, 196, 0.54);
+  font-family: var(--hand);
+  font-size: var(--lyric-size, 13px);
+  font-weight: 400;
+  line-height: 1.82;
+  letter-spacing: 0.075em;
+  text-align: left;
+  text-wrap: pretty;
+  opacity: 0;
+  visibility: hidden;
+  filter: blur(4px);
+  transform: scale(1.018);
+  transform-origin: center;
+  text-shadow:
+    0 1px 14px rgba(10, 6, 3, 0.9),
+    0 0 12px currentColor;
+  transition:
+    opacity var(--lyric-fade, 1100ms) ease,
+    filter var(--lyric-fade, 1100ms) ease,
+    transform var(--lyric-fade, 1100ms) cubic-bezier(0.22, 0.61, 0.24, 1),
+    text-shadow var(--lyric-fade, 1100ms) ease;
+}
+
+.wish-lyric[data-tone='teal'] {
+  color: rgba(132, 205, 195, 0.57);
+}
+
+.wish-lyric[data-tone='warm'] {
+  color: rgba(239, 224, 196, 0.57);
+}
+
+.wish-lyric.is-visible {
+  opacity: 1;
+  visibility: visible;
+  filter: blur(0);
+  transform: scale(1);
+  text-shadow: 0 1px 14px rgba(10, 6, 3, 0.9);
+}
+
+.wish-lyric.is-measuring {
+  visibility: hidden;
+  opacity: 0;
+  filter: none;
+  transform: none;
+}
+
+.wish-lyric.is-visible.is-leaving {
+  opacity: 0;
+  visibility: visible;
+  filter: blur(7px);
+  transform: scale(1.026);
+  text-shadow:
+    0 1px 14px rgba(10, 6, 3, 0.9),
+    0 0 22px currentColor;
+}
+
+.wish-lyric-long {
+  display: none;
+}
+
+.wish-lyric-short {
+  width: max-content;
+  max-width: min(68vw, 300px);
+  line-height: 1.72;
+}
+
+.lyric-line,
+.lyric-short-line {
+  display: block;
+}
+
+.lyric-line,
+.lyric-char {
+  opacity: 0;
+  filter: blur(5px);
+  text-shadow: 0 0 15px currentColor;
+}
+
+.lyric-char {
+  display: inline;
+}
+
+.wish-lyric.is-visible .lyric-line {
+  animation: lyric-line-bleed-in 1100ms cubic-bezier(0.18, 0.68, 0.24, 1) calc(var(--unit-index) * 560ms) both;
+}
+
+.wish-lyric.is-visible .lyric-char {
+  animation: lyric-char-bleed-in 720ms cubic-bezier(0.18, 0.68, 0.24, 1) calc(var(--unit-index) * 52ms) both;
+}
+
+@keyframes lyric-line-bleed-in {
+  0% {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(4px);
+    text-shadow: 0 0 18px currentColor;
+  }
+  42% {
+    opacity: 0.62;
+    filter: blur(2px);
+    text-shadow: 0 0 11px currentColor;
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+    text-shadow: 0 0 0 transparent;
+  }
+}
+
+@keyframes lyric-char-bleed-in {
+  0% {
+    opacity: 0;
+    filter: blur(5px);
+    text-shadow: 0 0 13px currentColor;
+  }
+  48% {
+    opacity: 0.7;
+    filter: blur(1.7px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    text-shadow: 0 0 0 transparent;
+  }
+}
+
+@media (min-width: 720px) and (min-aspect-ratio: 4/3) {
+  .wish-lyric-long {
+    display: block;
+    width: min(26vw, 360px);
+  }
+
+  .wish-lyric-short {
+    width: max-content;
+    max-width: min(25vw, 340px);
+    line-height: 1.82;
+  }
+}
+
+/*
+  拉灯：绳被拉长 → 弹回 → 整盏灯带着回弹向上飞出，只留下一片光。
+  灯是「被拉了一下然后弹上去」，所以先有一点下沉再上飞，
+  上飞用 back 类曲线，读起来才有绳子的弹性而不是被平移走。
+*/
+#wish-act-one.is-pulling .lantern-hang {
+  animation: lantern-recoil 900ms cubic-bezier(0.36, -0.24, 0.3, 1) 320ms both;
+}
+
+@keyframes lantern-recoil {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  14% {
+    transform: translateY(14px);
+    opacity: 1;
+  }
+  62% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(-118vh);
+    opacity: 0;
+  }
+}
+
+/* 引导文案与微尘随灯一起退场，别留在光池里。 */
+#wish-act-one.is-pulling .lantern-hint,
+#wish-act-one.is-pulling .wish-prelude,
+#wish-act-one.is-pulling .wish-lyrics,
+#wish-act-one.is-pulling .dust {
+  animation: none;
+  opacity: 0;
+  transition: opacity 320ms ease-out;
+}
+
+.lantern-hang {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(74vw, 46vh, 420px);
+}
+
+/*
+  绕灯的萤火。只有 5 点，亮度峰值压到 0.55、周期 26–37s——
+  它要像「偶尔有一点在那儿亮了一下」，不是一圈跑马灯。
+  位移只走 translate（独立属性，不与别处的 transform 打架），
+  明灭走 opacity，两条动画各自的周期互不整除，五点因此不会同步。
+*/
+.fireflies {
+  position: absolute;
+  inset: 6% -14% 10%;
+  pointer-events: none;
+}
+
+.firefly {
+  position: absolute;
+  left: var(--fx);
+  top: var(--fy);
+  width: var(--fsize);
+  height: var(--fsize);
+  border-radius: 50%;
+  background: #ffe9b8;
+  box-shadow: 0 0 6px 1px rgba(255, 196, 90, 0.5);
+  opacity: 0;
+  animation-name: firefly-glow, firefly-drift-a;
+  animation-duration: var(--fpulse), var(--fdur);
+  animation-timing-function: ease-in-out, ease-in-out;
+  animation-iteration-count: infinite, infinite;
+  animation-delay: var(--fdelay), var(--fdelay);
+}
+
+.firefly-p1 {
+  animation-name: firefly-glow, firefly-drift-b;
+}
+
+.firefly-p2 {
+  animation-name: firefly-glow, firefly-drift-c;
+}
+
+/* 明灭不对称：亮起来快、暗下去慢，中间还有一次半明的停顿。 */
+@keyframes firefly-glow {
+  0%,
+  100% {
+    opacity: 0.05;
+  }
+  38% {
+    opacity: 0.55;
+  }
+  58% {
+    opacity: 0.18;
+  }
+  74% {
+    opacity: 0.34;
+  }
+}
+
+@keyframes firefly-drift-a {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  24% {
+    translate: 26px -18px;
+  }
+  49% {
+    translate: 7px -37px;
+  }
+  73% {
+    translate: -21px -13px;
+  }
+}
+
+@keyframes firefly-drift-b {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  27% {
+    translate: -24px -9px;
+  }
+  53% {
+    translate: -9px -32px;
+  }
+  79% {
+    translate: 18px -21px;
+  }
+}
+
+@keyframes firefly-drift-c {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  31% {
+    translate: 15px 14px;
+  }
+  56% {
+    translate: -18px 22px;
+  }
+  82% {
+    translate: -27px -6px;
+  }
+}
+
+/* 从画面顶端垂下来的吊绳，灯是挂着的而不是浮着的。 */
+.lantern-cord {
+  width: 1px;
+  height: min(16vh, 120px);
+  background: linear-gradient(180deg, transparent, rgba(239, 224, 196, 0.5) 40%, rgba(239, 224, 196, 0.72));
+}
+
+/* 极慢摇晃：支点在吊绳顶端，所以灯是「荡」而不是「转」。 */
+.lantern-sway {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  transform-origin: 50% -18%;
+  animation: lantern-sway 7s ease-in-out infinite;
+}
+
+/* 19 颗愿望星围住灯面，下方故意断开，让立体拉绳仍是清楚的唯一入口。 */
+.wish-nineteen {
+  position: absolute;
+  z-index: 0;
+  top: 4%;
+  left: 50%;
+  width: 118%;
+  height: 72%;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.wish-star {
+  position: absolute;
+  left: var(--wish-left);
+  top: var(--wish-top);
+  width: var(--wish-size);
+  height: var(--wish-size);
+  clip-path: polygon(50% 0, 59% 41%, 100% 50%, 59% 59%, 50% 100%, 41% 59%, 0 50%, 41% 41%);
+  opacity: 0.24;
+  transform: translate(-50%, -50%);
+  animation: wish-star-sequence 5.7s ease-in-out var(--wish-delay) infinite;
+}
+
+.wish-star-warm {
+  background: #ffd9a0;
+  box-shadow: 0 0 8px rgba(255, 173, 65, 0.52);
+}
+
+.wish-star-teal {
+  background: #7fe8d2;
+  box-shadow: 0 0 8px rgba(127, 232, 210, 0.44);
+}
+
+@keyframes wish-star-sequence {
+  0%,
+  12%,
+  100% {
+    opacity: 0.22;
+    scale: 0.82;
+  }
+  21% {
+    opacity: 0.92;
+    scale: 1.18;
+  }
+  34% {
+    opacity: 0.36;
+    scale: 1;
+  }
+}
+
+@keyframes lantern-sway {
+  0%,
+  100% {
+    rotate: -1.5deg;
+  }
+  50% {
+    rotate: 1.5deg;
+  }
+}
+
+.lantern-stage {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  /* 把三维拉绳与挂件一起纳入取景，而不是接一截 DOM 在 canvas 下面。 */
+  aspect-ratio: 0.82;
+}
+
+.lantern {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  /*
+    画布向下多留一段取景余量：拉绳被拉到最长时木珠与流苏会落到灯底
+    以下，只按灯体取景的话那一截会掉出视锥、在暗底里凭空消失。
+    这个 16% 与 lantern3d.ts 的 CORD_HEADROOM 是同一个数，改一处
+    就得改另一处；相机在脚本里按同样的比例补偿，灯体的成像不变。
+    余量段会盖到引导文案上，所以画布不接指针事件（入口是那个按钮）。
+  */
+  height: 116%;
+  pointer-events: none;
+  /* 光的呼吸：灯本身的外泄辉光跟着一起明暗，幅度刻意很小。 */
+  animation: lantern-breathe 5.2s ease-in-out infinite;
+}
+
+@keyframes lantern-breathe {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 26px rgba(255, 140, 26, 0.28)) drop-shadow(0 0 70px rgba(255, 106, 19, 0.16));
+  }
+  50% {
+    filter: drop-shadow(0 0 38px rgba(255, 170, 60, 0.46)) drop-shadow(0 0 110px rgba(255, 120, 30, 0.26));
+  }
+}
+
+/* 只在纸灯自己的 WebGL 失败时出现；正常路径始终是八个真实三维纸面。 */
+.lantern-fallback {
+  position: absolute;
+  inset: 7%;
+  display: none;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  background:
+    linear-gradient(45deg, transparent 49.2%, #2b1a0e 49.5% 50.5%, transparent 50.8%),
+    linear-gradient(-45deg, transparent 49.2%, #2b1a0e 49.5% 50.5%, transparent 50.8%),
+    radial-gradient(circle at 48% 50%, #fff3bf, #f5a42c 48%, #3c8b82 78%, #225e82);
+  border: 5px solid #2b1a0e;
+  filter: drop-shadow(0 0 32px rgba(255, 140, 26, 0.38));
+}
+
+.lantern-stage.lantern-webgl-fallback .lantern {
+  display: none;
+}
+
+.lantern-stage.lantern-webgl-fallback .lantern-fallback {
+  display: block;
+}
+
+/* 拉绳：第一幕唯一的可点元素。 */
+#lantern-pull {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 0;
+  width: max(64px, 22%);
+  height: 35%;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  translate: -50% 0;
+  animation: pull-invite 3.8s ease-in-out infinite;
+}
+
+#lantern-pull:focus-visible {
+  outline: 0;
+}
+
+/*
+  键盘焦点只圈住三维木珠，不用胶囊框把整块透明热区画成 U 形绳。
+
+  **必须锁在有键盘鼠标的设备上。** 进祝福页时脚本会把焦点交给拉绳
+  （读屏与键盘都需要这一步），而 WebKit 把这种程序化 focus 也判成
+  `:focus-visible` —— iPhone 上于是凭空多出一枚套住木珠的金色光环，
+  看起来像个没头没尾的按钮提示。触屏本来就不该出现键盘焦点环。
+*/
+@media (hover: hover) and (pointer: fine) {
+  #lantern-pull:focus-visible::after {
+    position: absolute;
+    left: 50%;
+    bottom: 13%;
+    width: 32px;
+    height: 32px;
+    content: '';
+    border: 2px solid rgba(255, 224, 158, 0.9);
+    border-radius: 50%;
+    translate: -50% 0;
+    box-shadow: 0 0 13px rgba(255, 170, 60, 0.35);
+  }
+}
+
+/* 引导：拉绳自己极轻地上下呼吸，暗示它可以被拉。 */
+@keyframes pull-invite {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.8;
+  }
+  50% {
+    transform: translateY(5px);
+    opacity: 1;
+  }
+}
+
+/* WebGL 异常时保留一根可见拉绳；正常路径不会显示这层 CSS 降级。 */
+.lantern-stage.lantern-webgl-fallback #lantern-pull::before {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 22px;
+  height: 82%;
+  content: '';
+  translate: -50% 0;
+  background:
+    radial-gradient(circle at 50% 58%, #c96a2e 0 7px, transparent 7.5px),
+    linear-gradient(90deg, transparent calc(50% - 0.5px), rgba(239, 224, 196, 0.72) 0 calc(50% + 0.5px), transparent 0);
+  filter: drop-shadow(0 0 8px rgba(255, 140, 26, 0.45));
+}
+
+/* 文字引导晚几秒才浮现：先让她看灯，看够了再提示。 */
+.lantern-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  color: rgba(239, 224, 196, 0.5);
+  opacity: 0;
+  animation: hint-appear 1.6s ease-out 4.5s both, hint-breathe 4s ease-in-out 6.1s infinite;
+}
+
+@keyframes hint-appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 0.62;
+    transform: translateY(0);
+  }
+}
+
+@keyframes hint-breathe {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+/* 暖色微尘：只在灯的高度范围内可见，极慢上浮。 */
+.dust {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dust-mote {
+  position: absolute;
+  left: var(--dust-left);
+  bottom: -6%;
+  width: var(--dust-size);
+  height: var(--dust-size);
+  border-radius: 50%;
+  background: rgba(255, 196, 120, 0.9);
+  box-shadow: 0 0 6px rgba(255, 170, 60, 0.7);
+  opacity: 0;
+  animation: dust-rise var(--dust-duration) linear var(--dust-delay) infinite;
+}
+
+@keyframes dust-rise {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.5;
+  }
+  72% {
+    opacity: 0.34;
+  }
+  100% {
+    transform: translate(var(--dust-drift), -108vh);
+    opacity: 0;
+  }
+}
+
+/*
+  台灯光池：拉灯之后留下的那片光，随后一直作为第二幕的照明。
+  分成两层是有原因的——第二幕有大量文字，单靠一层「中间亮四周黑」
+  会把边角的字压到读不清。高光走 screen 只加亮，暗角走 multiply 但
+  封顶很低，两者叠出「桌上一盏灯」的感觉而不牺牲可读性。
+*/
+#lamp-pool {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lamp-glow,
+.lamp-vignette {
+  position: absolute;
+  inset: 0;
+}
+
+.lamp-glow {
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    ellipse calc(var(--pool-scale, 1) * 62%) calc(var(--pool-scale, 1) * 52%) at 50% 42%,
+    rgba(255, 236, 196, 0.5) 0%,
+    rgba(255, 206, 130, 0.28) 42%,
+    rgba(255, 170, 70, 0.1) 68%,
+    transparent 86%
+  );
+}
+
+.lamp-vignette {
+  mix-blend-mode: multiply;
+  background: radial-gradient(
+    ellipse calc(var(--pool-scale, 1) * 78%) calc(var(--pool-scale, 1) * 70%) at 50% 42%,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(120, 84, 48, 0.06) 54%,
+    rgba(58, 36, 18, 0.24) 78%,
+    rgba(28, 16, 8, 0.38) 100%
+  );
+}
+
+/*
+  回主界面：信纸碎成的青绿与暖金粒子。画在两个面之外，
+  换回正面那一刻它还继续盖在上面，与银河的开场聚拢无缝交棒。
+*/
+#letter-dust {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/*
+  碎裂起手就把祝福面的中央暖色径向底换成深空。信纸尚未退完时看不见这次
+  换底；等纸粒露出背景时，视野中心已经是隧道的暗色消失点。
+*/
+#face-back.is-dissolving {
+  background: var(--void);
+}
+
+/*
+  破口和纸屑使用同一个左下起点、同一段 2.6s 墙钟。纸面不是整体淡掉，而是
+  沿带羽化的边缘逐步被挖空，因此每一批米白纸屑都能从仍可见的纸边剥离。
+*/
+#face-back.is-dissolving .letter,
+#face-back.is-dissolving .paper-grain {
+  --letter-cut: 0%;
+  mask-image: radial-gradient(
+    circle farthest-corner at 0% 100%,
+    transparent 0 var(--letter-cut),
+    rgba(0, 0, 0, 0.1) calc(var(--letter-cut) + 1.5%),
+    rgba(0, 0, 0, 0.76) calc(var(--letter-cut) + 5%),
+    #000 calc(var(--letter-cut) + 8%)
+  );
+  -webkit-mask-image: radial-gradient(
+    circle farthest-corner at 0% 100%,
+    transparent 0 var(--letter-cut),
+    rgba(0, 0, 0, 0.1) calc(var(--letter-cut) + 1.5%),
+    rgba(0, 0, 0, 0.76) calc(var(--letter-cut) + 5%),
+    #000 calc(var(--letter-cut) + 8%)
+  );
+  animation: letter-erode var(--dissolve-ms, 2600ms) cubic-bezier(0.34, 0.04, 0.62, 1) forwards;
+}
+
+@keyframes letter-erode {
+  to {
+    --letter-cut: 106%;
+  }
+}

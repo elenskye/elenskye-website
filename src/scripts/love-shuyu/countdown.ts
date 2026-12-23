@@ -1,6 +1,4 @@
 // 倒计时、北京时间换算与生日态判定。
-// 这部分逻辑在 Phase 18-1/18-2 已实测正确（跨月、跨年、闰日、归零切换），
-// Phase 18-3 原样迁移，只把「归零后隐藏什么」收敛到第一幕内部。
 
 import { BEIJING_OFFSET_MS, reduceMotion, requireElement } from './dom';
 
@@ -16,17 +14,11 @@ const splitDuration = (milliseconds: number) => {
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
-export interface CountdownOptions {
+export const startCountdown = (options: {
   startUtcMs: number;
   endUtcMs: number;
-  birthdayMonth: number;
-  birthdayDay: number;
   progressPrefix: string;
-  idleText: string;
-  birthdayText: string;
-}
-
-export const startCountdown = (options: CountdownOptions) => {
+}) => {
   const el = {
     d: requireElement<HTMLSpanElement>('d'),
     h: requireElement<HTMLSpanElement>('h'),
@@ -43,33 +35,36 @@ export const startCountdown = (options: CountdownOptions) => {
   };
 
   const totalSpan = options.endUtcMs - options.startUtcMs;
-  let hasReunited = false;
+  let timer = 0;
   let lastSecond = -1;
   let lastAnnouncement = 0;
 
   // 归零只影响第一幕：倒计时与进度换成结果，第二幕时间线照旧。
   const showReunion = () => {
-    if (hasReunited) return;
-    hasReunited = true;
     const duration = splitDuration(totalSpan);
     el.total.textContent = `${duration.d} 天 ${pad(duration.h)} 时 ${pad(duration.m)} 分`;
     el.clock.hidden = true;
     el.label.hidden = true;
     el.progress.hidden = true;
     el.reunion.hidden = false;
+    // 倒计时的播报已经过期，别让读屏翻到它。
+    el.announce.textContent = '';
   };
 
   const tick = () => {
     const now = Date.now();
     const left = options.endUtcMs - now;
     if (left <= 0) {
+      window.clearInterval(timer);
       showReunion();
       return;
     }
 
     const duration = splitDuration(left);
-    if (duration.s !== lastSecond) {
-      lastSecond = duration.s;
+    // 比总秒数而不是秒位：后台恢复时可能正好跳过整分钟，秒位没变。
+    const second = Math.floor(left / 1_000);
+    if (second !== lastSecond) {
+      lastSecond = second;
       el.d.textContent = String(duration.d);
       el.h.textContent = pad(duration.h);
       el.m.textContent = pad(duration.m);
@@ -83,7 +78,8 @@ export const startCountdown = (options: CountdownOptions) => {
 
     const done = Math.min(1, Math.max(0, (now - options.startUtcMs) / totalSpan));
     el.fill.style.transform = `scaleX(${done})`;
-    el.progressText.textContent = `${options.progressPrefix} ${(done * 100).toFixed(1)}%`;
+    const progressText = `${options.progressPrefix} ${(done * 100).toFixed(1)}%`;
+    if (el.progressText.textContent !== progressText) el.progressText.textContent = progressText;
 
     // 屏幕阅读器每分钟播报一次，避免逐秒刷屏。
     if (now - lastAnnouncement > 60_000) {
@@ -92,12 +88,17 @@ export const startCountdown = (options: CountdownOptions) => {
     }
   };
 
+  timer = window.setInterval(tick, 200);
   tick();
-  window.setInterval(tick, 200);
 };
 
 /** 生日入口：每年 9 月 3 日（北京时间）换样式与文案，其余日期常态。 */
-export const startBirthdayWatch = (options: Pick<CountdownOptions, 'birthdayMonth' | 'birthdayDay' | 'idleText' | 'birthdayText'>) => {
+export const startBirthdayWatch = (options: {
+  birthdayMonth: number;
+  birthdayDay: number;
+  idleText: string;
+  birthdayText: string;
+}) => {
   const trigger = requireElement<HTMLButtonElement>('wish-button');
   const label = requireElement<HTMLSpanElement>('wish-button-text');
 

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { access, readFile, readdir, stat } from 'node:fs/promises';
+import { access, readFile, stat } from 'node:fs/promises';
 import { extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listFiles } from './lib/files.mjs';
 
 const root = fileURLToPath(new URL('../public/', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -15,24 +16,7 @@ const imageExtensions = new Set(['.avif', '.gif', '.jpeg', '.jpg', '.png', '.svg
 const maxImageBytes = 1.5 * 1024 * 1024;
 const maxDocumentBytes = 5 * 1024 * 1024;
 
-async function walk(directory) {
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') return [];
-    throw error;
-  }
-  const files = await Promise.all(
-    entries.map((entry) => {
-      const path = join(directory, entry.name);
-      return entry.isDirectory() ? walk(path) : path;
-    })
-  );
-  return files.flat();
-}
-
-const files = (await walk(root)).filter((file) => !file.endsWith('.DS_Store'));
+const files = (await listFiles(root)).filter((file) => !file.endsWith('.DS_Store'));
 const byHash = new Map();
 let totalBytes = 0;
 const oversizedFiles = [];
@@ -57,11 +41,17 @@ for (const file of files) {
 const duplicates = [...byHash.values()].filter((paths) => paths.length > 1);
 const missingRegistrations = [];
 const registrationsByFile = new Map();
+const registrationsByName = new Map();
 
 for (const { registry, folder } of library) {
-  for (const registryFile of await walk(registry)) {
+  for (const registryFile of await listFiles(registry, { optional: true })) {
     if (extname(registryFile) !== '.json') continue;
     const record = JSON.parse(await readFile(registryFile, 'utf8'));
+    // 正文的 sharedImage 按名字找图，同类重名会悄悄换成另一张；图片和文档之间可以同名。
+    if (record.title) {
+      const key = `${folder}: ${record.title}`;
+      registrationsByName.set(key, [...(registrationsByName.get(key) ?? []), relative(projectRoot, registryFile)]);
+    }
     const stored = record.asset?.value?.file;
     if (!stored) {
       missingRegistrations.push(`${relative(projectRoot, registryFile)}: 未登记实际文件`);
@@ -88,7 +78,7 @@ for (const { registry, folder } of library) {
 const duplicateRegistrations = [...registrationsByFile.values()].filter((paths) => paths.length > 1);
 const unregisteredFiles = [];
 for (const { folder } of library) {
-  for (const file of await walk(join(root, folder))) {
+  for (const file of await listFiles(join(root, folder), { optional: true })) {
     if (!file.endsWith('.DS_Store') && !registrationsByFile.has(file)) unregisteredFiles.push(relative(root, file));
   }
 }
@@ -139,4 +129,13 @@ if (duplicateRegistrations.length) {
   process.exitCode = 1;
 } else {
   console.log('Duplicate resource registrations: none');
+}
+
+const duplicateNames = [...registrationsByName].filter(([, paths]) => paths.length > 1);
+if (duplicateNames.length) {
+  console.error('Resource registrations share a name:');
+  for (const [name, paths] of duplicateNames) console.error(`- ${name}: ${paths.join(', ')}`);
+  process.exitCode = 1;
+} else {
+  console.log('Duplicate resource names: none');
 }

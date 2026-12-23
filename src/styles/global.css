@@ -100,12 +100,11 @@ a {
   text-underline-offset: 0.22em;
 }
 
-/* Text links anywhere in copy: glacier cyan at rest; on hover the text
-   flips to aurora rose while a cyan underline closes in from both sides,
-   with a slight lift — the two accents trading places is the signature. */
+/* Text links anywhere in copy: teal at rest; on hover the text flips to
+   crimson while a teal underline closes in from both sides, with a slight
+   lift — the two accents trading places is the signature. */
 .text-link,
-.prose a,
-.page-intro a {
+.prose a {
   position: relative;
   top: 0;
   color: var(--color-accent-strong);
@@ -122,9 +121,7 @@ a {
 .text-link:hover,
 .text-link:focus-visible,
 .prose a:hover,
-.prose a:focus-visible,
-.page-intro a:hover,
-.page-intro a:focus-visible {
+.prose a:focus-visible {
   top: -1px;
   color: var(--color-ember);
   background-size: 50.5% 1.5px, 50.5% 1.5px;
@@ -1052,6 +1049,10 @@ p {
   margin-top: var(--space-7);
 }
 
+.wander-expand[hidden] {
+  display: none;
+}
+
 .wander-empty {
   margin-top: var(--space-5);
   padding: var(--space-6);
@@ -1406,10 +1407,9 @@ a:is(:hover, :focus-visible) .va-icon .va-graphic {
   height: min(82vh, 720px);
 }
 
-/* Artwork slot: a large fixed frame; images keep their own aspect ratio
-   inside it (contain). The frame background matches the page itself so
-   letterboxed images blend into the page instead of sitting in a visible
-   card. Arrows sit inside the frame and only appear on hover. */
+/* 画作区：固定的大画框，图片保持自己的比例（contain）。画框底色和页面相同，
+   留白处融进页面，不显出一张卡片。箭头在画框内，悬停或键盘聚焦时才出现，
+   没有悬停能力的设备上常显。 */
 .about-artwork {
   height: min(74vh, 660px);
   background: var(--color-page);
@@ -1480,11 +1480,6 @@ a:is(:hover, :focus-visible) .va-icon .va-graphic {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.8;
-}
-
-.about-story > .prose > :first-child,
-.about-story.prose > :first-child {
-  margin-top: 0;
 }
 
 .not-found {
@@ -1641,23 +1636,14 @@ a:is(:hover, :focus-visible) .va-icon .va-graphic {
   font-size: var(--text-xs);
 }
 
-.content-label,
-.date-label {
+.content-label {
   display: inline-flex;
   width: fit-content;
   min-height: 26px;
   align-items: center;
-  color: var(--color-muted);
+  color: var(--color-accent-strong);
   font-size: var(--text-xs);
   line-height: 1;
-}
-
-.content-label {
-  color: var(--color-accent-strong);
-}
-
-.date-label {
-  color: var(--color-muted);
 }
 
 .quiet-link {
@@ -1957,14 +1943,11 @@ a:is(:hover, :focus-visible) .va-icon .va-graphic {
   .site-mark,
   .text-link,
   .prose a,
-  .page-intro a,
   .quiet-link,
   .artwork-arrow,
   .footer-rss-link,
   .footer-social a,
-  .footer-col a,
-  .wander-article-body a,
-  .gallery-preview {
+  .footer-col a {
     transition-duration: 0ms;
   }
 
@@ -2001,8 +1984,6 @@ a:is(:hover, :focus-visible) .va-icon .va-graphic {
   .text-link:focus-visible,
   .prose a:hover,
   .prose a:focus-visible,
-  .page-intro a:hover,
-  .page-intro a:focus-visible,
   .quiet-link:hover,
   .quiet-link:focus-visible,
   .footer-rss-link:hover,
@@ -2022,7 +2003,7 @@ a:is(:hover, :focus-visible) .va-icon .va-graphic {
    and vertical images from moving the document, while faded neighbouring
    images provide the previous/next controls. Every image keeps its own aspect
    ratio rather than being cropped to a common shape.
-   See DESIGN.md 6 for the decisions behind each of those.
+   See DESIGN.md 7 for the decisions behind each of those.
 --------------------------------------------------------------------------- */
 .wander-gallery {
   margin: 0 0 var(--space-7);
@@ -2255,6 +2236,18 @@ a:is(:hover, :focus-visible) .va-icon .va-graphic {
   .gallery-lightbox-close {
     top: var(--space-2);
     right: var(--space-2);
+  }
+}
+
+/* 要留在画廊基础规则之后：权重相同，写在前面会被上面的 transition 盖掉。 */
+@media (prefers-reduced-motion: reduce) {
+  .gallery-preview {
+    transition: none;
+  }
+
+  .gallery-preview:hover,
+  .gallery-preview:focus-visible {
+    transform: scale(0.96);
   }
 }
 

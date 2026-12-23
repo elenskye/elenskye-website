@@ -52,7 +52,5 @@ DEPLOY.md
 # Local-only visual system lab
 src/pages/design-preview.astro
 
-# Raw originals for the /love-shuyu/ timeline; only the compressed output is tracked.
-public/love-shuyu/photos/_incoming/
-# Same for audio: drop the untranscoded source here, only the .m4a is tracked.
-public/love-shuyu/audio/_incoming/
+# Raw originals for /love-shuyu/ (photos, audio). Kept out of public/, which is copied into every build.
+design/incoming/

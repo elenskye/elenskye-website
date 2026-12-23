@@ -1,13 +1,19 @@
-import { access, readFile, readdir } from 'node:fs/promises';
-import { basename, extname, join, relative, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseFrontmatter } from '@astrojs/markdown-remark';
+import { bodyImages } from './content-images.mjs';
+import { listFiles, posixRelative } from './files.mjs';
+import { sitePath } from './html.mjs';
 
-export const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
+const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 const registryRoots = [
   { kind: 'image', directory: join(projectRoot, 'src/data/assets/images') },
   { kind: 'document', directory: join(projectRoot, 'src/data/assets/documents') },
 ];
+const contentRoot = join(projectRoot, 'src/content/');
 const scanRoots = [join(projectRoot, 'src'), join(projectRoot, 'public')];
 const rootFiles = ['astro.config.mjs', 'vercel.json'].map((file) => join(projectRoot, file));
 const textExtensions = new Set([
@@ -26,23 +32,6 @@ const textExtensions = new Set([
   '.xml',
 ]);
 
-async function walk(directory) {
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') return [];
-    throw error;
-  }
-  const files = await Promise.all(
-    entries.map((entry) => {
-      const path = join(directory, entry.name);
-      return entry.isDirectory() ? walk(path) : path;
-    })
-  );
-  return files.flat();
-}
-
 function physicalAssetFile(record) {
   const stored = record.asset?.value?.file;
   if (!stored) return undefined;
@@ -54,14 +43,13 @@ function physicalAssetFile(record) {
 export async function loadAssetRecords() {
   const records = [];
   for (const registry of registryRoots) {
-    for (const filepath of await walk(registry.directory)) {
+    for (const filepath of await listFiles(registry.directory, { optional: true })) {
       if (extname(filepath) !== '.json') continue;
       const data = JSON.parse(await readFile(filepath, 'utf8'));
       records.push({
         kind: registry.kind,
         slug: data.title || basename(filepath, '.json'),
         filepath,
-        data,
         physicalFile: physicalAssetFile(data),
       });
     }
@@ -69,68 +57,62 @@ export async function loadAssetRecords() {
   return records;
 }
 
-function publicReferences(physicalFile) {
-  if (!physicalFile) return [];
-  const publicRoot = join(projectRoot, 'public');
-  const insidePublic = relative(publicRoot, physicalFile);
-  if (insidePublic.startsWith('..')) return [];
-  const posixPath = insidePublic.split('\\').join('/');
-  return [`public/${posixPath}`, `/${posixPath}`];
-}
-
 async function searchableFiles() {
-  const nested = (await Promise.all(scanRoots.map(walk))).flat();
-  const candidates = [...nested, ...rootFiles];
-  const output = [];
-  for (const file of candidates) {
-    if (!textExtensions.has(extname(file).toLowerCase())) continue;
-    try {
-      await access(file);
-      output.push(file);
-    } catch {
-      // Optional root files may not exist in every checkout.
-    }
-  }
-  return output;
+  const nested = await Promise.all(scanRoots.map((directory) => listFiles(directory, { optional: true })));
+  const files = [...nested.flat(), ...rootFiles.filter(existsSync)].filter((file) =>
+    textExtensions.has(extname(file).toLowerCase())
+  );
+  return Promise.all(
+    files.map(async (file) => {
+      const text = await readFile(file, 'utf8');
+      const isContent = file.startsWith(contentRoot) && extname(file) === '.md';
+      return {
+        file,
+        lines: text.split(/\r?\n/),
+        images: isContent
+          ? (await bodyImages(parseFrontmatter(text).content)).sources.map((source) => sitePath(source))
+          : [],
+      };
+    })
+  );
 }
 
 function imageRole(line) {
   return /^\s*thumbnail(?:Ref)?\s*:/.test(line) ? 'Cover' : 'Body';
 }
 
-export async function createReferenceReport(record) {
-  const direct = publicReferences(record.physicalFile);
-  const escapedSlug = record.slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const sharedTag = new RegExp(`\\{%\\s*sharedImage\\b[^%]*\\bimage=["']${escapedSlug}["']`);
-  const citations = new Map();
+export async function createReferenceReports(records) {
+  const files = await searchableFiles();
 
-  for (const file of await searchableFiles()) {
-    if (file === record.filepath) continue;
-    const text = await readFile(file, 'utf8');
-    for (const line of text.split(/\r?\n/)) {
-      const isSharedReference = record.kind === 'image' && sharedTag.test(line);
-      const isDirectReference = direct.some((needle) => line.includes(needle));
-      if (!isSharedReference && !isDirectReference) continue;
+  return records.map((record) => {
+    const publicPath = record.physicalFile && posixRelative(join(projectRoot, 'public'), record.physicalFile);
+    // 路径按整行文字找，宁可多报；sharedImage 标签里没有路径，看它渲染成哪张图。
+    const url = publicPath && !publicPath.startsWith('..') ? `/${publicPath}` : undefined;
+    const citations = new Map();
 
-      const path = relative(projectRoot, file).split('\\').join('/');
-      const role = record.kind === 'image' ? imageRole(line) : undefined;
-      citations.set(`${path}:${role ?? ''}`, { path, role });
+    for (const { file, lines, images } of url ? files : []) {
+      if (file === record.filepath) continue;
+      const path = posixRelative(projectRoot, file);
+      const roles = lines.filter((line) => line.includes(url)).map(imageRole);
+      if (images.includes(url)) roles.push('Body');
+      for (const found of roles) {
+        const role = record.kind === 'image' ? found : undefined;
+        citations.set(`${path}:${role ?? ''}`, { path, role });
+      }
     }
-  }
 
-  return {
-    kind: record.kind,
-    slug: record.slug,
-    log: relative(projectRoot, record.filepath).split('\\').join('/'),
-    act: record.physicalFile
-      ? relative(projectRoot, record.physicalFile).split('\\').join('/')
-      : '(missing)',
-    citations: [...citations.values()].sort((a, b) => {
-      const byPath = a.path.localeCompare(b.path, 'en');
-      if (byPath !== 0) return byPath;
-      return (a.role ?? '').localeCompare(b.role ?? '', 'en');
-    }),
-  };
+    return {
+      kind: record.kind,
+      slug: record.slug,
+      log: posixRelative(projectRoot, record.filepath),
+      act: record.physicalFile ? posixRelative(projectRoot, record.physicalFile) : '(missing)',
+      citations: [...citations.values()].sort((a, b) => {
+        const byPath = a.path.localeCompare(b.path, 'en');
+        if (byPath !== 0) return byPath;
+        return (a.role ?? '').localeCompare(b.role ?? '', 'en');
+      }),
+    };
+  });
 }
 
 export function formatReferenceReport(report) {
@@ -149,9 +131,3 @@ export function formatReferenceReport(report) {
   }
   return lines.join('\n');
 }
-
-export async function findAssetRecord(kind, slug) {
-  const records = await loadAssetRecords();
-  return records.find((record) => record.kind === kind && record.slug === slug);
-}
-

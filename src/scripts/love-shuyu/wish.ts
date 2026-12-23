@@ -13,9 +13,8 @@
 // 当作**手势信号**来接：wheel 与 touch 拖拽都只用来触发那一次过渡，不驱动位移。
 
 import { clamp, reduceMotion, requireElement } from './dom';
+import { startTween } from './tween';
 
-/** 拉绳被拉长到弹回。 */
-const CORD_MS = 420;
 /** 灯开始上飞的时刻（相对拉绳起手）与飞完所需时长。 */
 const RECOIL_DELAY_MS = 320;
 const RECOIL_MS = 900;
@@ -29,6 +28,8 @@ const SCROLL_TRIGGER = 90;
 export interface WishStage {
   /** 每次进入祝福页时调用：回到第一幕，清掉上一次的动画状态。 */
   reset: () => void;
+  /** 离场起手：画面停在原样供转场使用，输入与延时任务全部作废，直到下次 reset。 */
+  freeze: () => void;
   /** 视口变化后重算分页。 */
   relayout: () => void;
 }
@@ -38,6 +39,8 @@ export const createWishStage = (options: {
   onExit: () => void;
   /** 拉绳已经被有效触发。 */
   onPull: () => void;
+  /** 灯已经飞出画面、让位给信纸。 */
+  onLanternGone: () => void;
   /** 折角已经被有效翻动。 */
   onPageTurn: () => void;
 }): WishStage => {
@@ -60,9 +63,7 @@ export const createWishStage = (options: {
   /*
     `overflow: hidden` 的盒子**仍然是滚动容器**。转场结尾的 focus() 会把它
     滚到被聚焦元素处——银河印记在多栏流的最末，于是整页直接跳到最后一栏，
-    翻页也就再没有效果。更隐蔽的是：.letter-body 的背景只覆盖它自身那一个
-    视口宽的盒子，scrollLeft 一非零就滚出了绘制区，横线会整片消失。
-    两个症状同一个根因，所以这里把它钉死。
+    翻页也就再没有效果；画在这一层上的横线也会跟着错位。所以把它钉死。
   */
   viewport.addEventListener('scroll', () => {
     if (viewport.scrollLeft !== 0) viewport.scrollLeft = 0;
@@ -72,8 +73,8 @@ export const createWishStage = (options: {
 
   let stage: 'lantern' | 'letter' = 'lantern';
   let busy = false;
-  let frame = 0;
-  let guard = 0;
+  let frozen = false;
+  let cancelPool = () => {};
   let scrollIntent = 0;
   let touchStartY = 0;
   let page = 0;
@@ -86,44 +87,26 @@ export const createWishStage = (options: {
    */
   const lanternIsInteractive = () =>
     stage === 'lantern' &&
+    !frozen &&
     !actOne.hidden &&
     faceBack.classList.contains('is-present') &&
     faceBack.getAttribute('aria-hidden') === 'false';
 
-  /**
-   * 墙钟驱动的补间，另加定时器兜底。
-   * 换幕与解锁都挂在收尾回调上，后台标签页里 rAF 会被完全停掉，
-   * 只靠帧循环的话整段过渡会冻在半路——与页面其他补间同一条纪律。
-   */
-  const tween = (durationMs: number, onFrame: (t: number) => void, onDone: () => void) => {
-    window.cancelAnimationFrame(frame);
-    window.clearTimeout(guard);
-    const startedAt = performance.now();
-    let settled = false;
+  /** 换幕、落墨、折角落回都挂在延时上；离场或重进时要能一次全部作废。 */
+  const timers = new Set<number>();
+  const later = (callback: () => void, delay: number) => {
+    const timer = window.setTimeout(() => {
+      timers.delete(timer);
+      callback();
+    }, delay);
+    timers.add(timer);
+    return timer;
+  };
 
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(guard);
-      frame = 0;
-      onFrame(1);
-      onDone();
-    };
-
-    guard = window.setTimeout(finish, durationMs + 320);
-
-    const step = (now: number) => {
-      if (settled) return;
-      const t = clamp((now - startedAt) / durationMs, 0, 1);
-      if (t >= 1) {
-        finish();
-        return;
-      }
-      onFrame(t);
-      frame = window.requestAnimationFrame(step);
-    };
-    frame = window.requestAnimationFrame(step);
+  const cancelPending = () => {
+    timers.forEach((timer) => window.clearTimeout(timer));
+    timers.clear();
+    cancelPool();
   };
 
   // ---------------- 横线对齐 ----------------
@@ -132,26 +115,12 @@ export const createWishStage = (options: {
   const RULE_GAP = 3.5;
 
   /**
-   * 把横线推到「刚好贴着字脚」的位置。
+   * 把 `--rule` 向下取整到整数 CSS 像素。
    *
-   * 基线在行盒里的高度取决于**当前真正生效的那个字体**。自托管的霞鹜文楷在
-   * 下载完成前仍会短暂使用衬线回退，两者的上伸部能差好几像素；写死偏移会让
-   * 横线在换字体后错位，所以这里实测：
-   * 塞一个零尺寸的 inline-block（它的下边缘就是基线），量完立刻拿掉。
-   */
-  /**
-   * 把 `--rule` 钉到整数 CSS 像素。
-   *
-   * `--rule` 原式是 `clamp(1.95rem, 4.4vh, 2.35rem)`，绝大多数视口上算出来是带
-   * 小数的（`393 × 852` 上是 `37.488px`）。它同时是两样东西：正文的 `line-height`，
-   * 和横线那条 `repeating-linear-gradient` 的条纹周期。**渐变按小数走，行盒不按。**
-   * 真 WebKit 实测把行盒高度**向下取整**成 `37px`，于是每行相对自己的横线上飘
-   * `0.488px`，二十行之后就是十来个像素 —— 站主看到的正是「开头贴着线，越往下
-   * 越飘，最后一行还冲出信纸」。手机上工具栏收起时可见行数更多，飘得更明显。
-   *
-   * 所以先把 `--rule` 取整写回 `#wish-act-two`（`--rule` 就声明在那里），
-   * 行盒与条纹从此用同一个整数，两家引擎都不会再有累积误差。
-   * 向下取整而不是四舍五入：宁可比引擎的行盒小，也不能比它大。
+   * 它既是正文的 `line-height`，又是横线渐变的条纹周期。原式算出来多半带小数，
+   * 而渐变按小数走，WebKit 的行盒会向下取整，差出来的零头逐行累积，二十行就飘出
+   * 十来个像素。写回 `#wish-act-two`（`--rule` 声明在那里）后两者共用一个整数。
+   * 不用四舍五入：宁可比引擎的行盒小，也不能比它大。
    */
   const snapRule = () => {
     // 先清掉上一次写死的值，否则量到的永远是自己写进去的那个整数。
@@ -161,6 +130,13 @@ export const createWishStage = (options: {
     actTwo.style.setProperty('--rule', `${Math.floor(natural)}px`);
   };
 
+  /**
+   * 把横线推到「刚好贴着字脚」的位置。
+   *
+   * 基线在行盒里的高度取决于当前真正生效的字体，网络字体换入前后能差好几像素，
+   * 写死就会错位，所以实测：塞一个零尺寸的 inline-block（它的下边缘就是基线），
+   * 量完立刻拿掉。
+   */
   const alignRules = () => {
     const first = body.firstElementChild;
     if (!(first instanceof HTMLElement)) return;
@@ -183,28 +159,19 @@ export const createWishStage = (options: {
 
   // ---------------- 分页 ----------------
 
+  /** 桌面每页两栏、竖屏或窄屏每页一栏。只在这里判，CSS 不另设断点。 */
+  const columnsPerPage = () =>
+    window.innerWidth >= 720 && window.innerWidth > window.innerHeight ? 2 : 1;
+
   /** 求总栏数时最多试几轮。正常两轮收敛，留够余量纯粹是为了不死循环。 */
   const COLUMN_PROBE_LIMIT = 8;
 
   /**
-   * 把「几栏、盒子多宽」显式写死。
+   * 把「几栏、盒子多宽」显式写死，**绝不能指望「溢出栏」**。
    *
-   * **绝不能再指望「溢出栏」。** 多栏盒子装不下的内容往哪去，各家引擎并不一致，
-   * 而且分歧点极其刁钻 —— 真 WebKit（iPhone 上的 Safari / Edge / Chrome 全是它）
-   * 实测：
-   *
-   * | column-count | 结果 |
-   * | --- | --- |
-   * | `1` | **根本不当多栏盒子**：不生成任何溢出栏，内容直接向下漏（`scrollWidth === clientWidth`，`scrollHeight` 2964px） |
-   * | `≥ 2` | 正常向右生成溢出栏，与 Blink 一致 |
-   *
-   * 而这一页**移动端正好用的就是 `column-count: 1`**。于是页数算成 1、两个折角
-   * 全被 `applyPage()` 收掉、横划也被 `flipTo()` 的边界判断挡掉 ——
-   * 真机上「信只有第一页、折角看不见、怎么划都没反应」三个症状同一个根因。
-   * 桌面是双栏，落在能正常工作的那一档，所以一直没暴露。
-   *
-   * 改法是不再让引擎自己决定要几栏：先量出需要几栏，再把栏数与盒宽一起写死。
-   * 一个完全指定的多栏盒子是最普通的用法，两家引擎结果一致。
+   * `column-count: 1` 时 WebKit（iPhone 上的浏览器全是它）根本不当多栏盒子：
+   * 不向右生成溢出栏，内容直接往下漏，移动端就会只剩第一页、翻不动。
+   * `≥ 2` 时才与 Blink 一致。完全指定栏数与盒宽，两家结果相同。
    */
   const applyColumnBox = (count: number, columnWidth: number, gap: number) => {
     body.style.setProperty('--col-count', String(count));
@@ -237,8 +204,7 @@ export const createWishStage = (options: {
   const layoutFirstPage = () => {
     if (viewport.clientWidth <= 0) return;
     alignRules();
-    const columns = window.innerWidth >= 720 && window.innerWidth > window.innerHeight ? 2 : 1;
-    body.style.setProperty('--col-count', String(columns));
+    body.style.setProperty('--col-count', String(columnsPerPage()));
     body.style.removeProperty('width');
   };
 
@@ -249,6 +215,7 @@ export const createWishStage = (options: {
   const measurePages = () => {
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
+    const focused = document.activeElement;
     if (width <= 0 || height <= 0) return;
 
     // 渗现还没走完就先别动版式，等 settleInk() 之后这里会被再调用一次。
@@ -261,8 +228,7 @@ export const createWishStage = (options: {
     alignRules();
 
     const gap = Number.parseFloat(getComputedStyle(body).columnGap) || 0;
-    // 桌面每页两栏、竖屏或窄屏每页一栏。这个判定只在这里做一次，CSS 不另设断点。
-    const columns = window.innerWidth >= 720 && window.innerWidth > window.innerHeight ? 2 : 1;
+    const columns = columnsPerPage();
     const columnWidth = (width - gap * (columns - 1)) / columns;
     const colAdvance = columnWidth + gap;
     // 一页 = columns 栏；`columns * colAdvance` 恒等于 `width + gap`，两种栏数都成立。
@@ -291,10 +257,8 @@ export const createWishStage = (options: {
     }
 
     /*
-      兜底。真机上这封信是站主写给女朋友的生日信，**宁可失掉翻页的观感，
-      也绝不能让信有一半读不到**：万一哪天某个引擎的多栏行为完全在意料之外、
-      上面那轮迭代收不敛，整封就退成竖向可滚动的单栏，内容一个字都不会丢。
-      正常路径永远走不到这里。
+      兜底：宁可失掉翻页的观感，也绝不能让信有一半读不到。某个引擎的多栏行为
+      出乎意料、上面那轮迭代收不敛时，整封退成竖向可滚动的单栏。
     */
     scrollFallback = !settled;
     actTwo.classList.toggle('is-scroll-fallback', scrollFallback);
@@ -307,6 +271,8 @@ export const createWishStage = (options: {
       seam.setAttribute('hidden', '');
       turn.hidden = true;
       turnBack.hidden = true;
+      back.tabIndex = 0;
+      rescueFocus(focused, back);
       return;
     }
 
@@ -327,29 +293,53 @@ export const createWishStage = (options: {
     applyPage();
   };
 
+  /** 焦点所在的控件被收掉或排到画面外时，交给还看得见的那个。 */
+  const rescueFocus = (focused: Element | null, next: HTMLButtonElement) => {
+    const lost = [turn, turnBack, back].find((control) => control === focused);
+    if (lost && (lost.hidden || lost.tabIndex < 0)) next.focus({ preventScroll: true });
+  };
+
   const applyPage = () => {
+    const focused = document.activeElement;
     body.style.setProperty('--page', String(page));
     // 折角是「前后还有没有页」的唯一提示：后面还有就有右下角，前面还有就有
     // 左下角，两头都有就两个都在。末页没有右下角，此时才看得见信末的银河印记。
-    turn.hidden = page >= pageCount - 1;
-    turnBack.hidden = page <= 0;
+    const atEnd = page >= pageCount - 1;
+    const atStart = page <= 0;
+    // 刚被掀起的那枚等动作走完再收。
+    turn.hidden = atEnd && !turn.classList.contains('is-turning');
+    turnBack.hidden = atStart && !turnBack.classList.contains('is-turning');
+    // 印记在最后一页。没翻到时 Tab 不该停在画面外的按钮上。
+    back.tabIndex = atEnd ? 0 : -1;
+    rescueFocus(focused, !atEnd ? turn : atStart ? back : turnBack);
     viewport.scrollLeft = 0;
   };
 
+  /** 每枚折角各自的落回定时器；连点同一枚时只认最后一次。 */
+  const dropTimers = new Map<HTMLButtonElement, number>();
+
   /** 掰起折角作为反馈，横移紧跟其后。 */
   const flipTo = (next: number, dogear: HTMLButtonElement) => {
-    if (next === page || next < 0 || next > pageCount - 1) return;
+    if (frozen || next === page || next < 0 || next > pageCount - 1) return;
     options.onPageTurn();
     // 用户已经会翻页了，引导动画立刻收掉。
     window.clearTimeout(hintTimer);
     turn.classList.remove('is-first-hint');
-    dogear.classList.add('is-turning');
+    dogear.classList.toggle('is-turning', !reduceMotion.matches);
     page = next;
     applyPage();
-    window.setTimeout(() => dogear.classList.remove('is-turning'), 320);
-    // 掰过去的那一页可能正好是首页或末页，对应的折角刚刚被 applyPage 收掉；
+    window.clearTimeout(dropTimers.get(dogear));
+    dropTimers.set(
+      dogear,
+      later(() => {
+        dogear.classList.remove('is-turning');
+        applyPage();
+      }, 320),
+    );
+    // 掰过去的那一页可能正好是首页或末页，对应的折角马上要被收掉；
     // 焦点跟着走到还在的那一个，键盘才不会掉回文档开头。
-    if (dogear.hidden) (dogear === turn ? turnBack : turn).focus({ preventScroll: true });
+    if (page === 0) turn.focus({ preventScroll: true });
+    else if (page === pageCount - 1) turnBack.focus({ preventScroll: true });
   };
 
   turn.addEventListener('click', () => flipTo(page + 1, turn));
@@ -358,11 +348,8 @@ export const createWishStage = (options: {
   /*
     移动端的主要翻页方式是横划，折角退回成「前后还有没有页」的视觉提示。
 
-    折角本身在手机上并不可靠：它钉在信纸的下缘两角，而这一页的可视层是
-    `position: fixed; inset: 0`，铺的是**工具栏收起时**的布局视口 —— iOS 上
-    地址栏展开时下缘整条压在工具栏底下，再叠上 home 指示条的手势区，
-    那两个角基本按不到。位置问题由 `--chrome-bottom` 单独修（见 viewport.ts），
-    但手机上本来就该能划，所以两条路都留着。
+    折角钉在信纸下缘两角，手机上离工具栏与 home 指示条的手势区太近，不好按
+    （位置由 `--chrome-bottom` 避让，见 viewport.ts），所以两条路都留着。
   */
   const SWIPE_MIN = 48;
   // 横向位移要明显压过纵向，斜着划过去不该翻页。
@@ -372,7 +359,7 @@ export const createWishStage = (options: {
   let swipeY = 0;
 
   const letterIsInteractive = () =>
-    stage === 'letter' && !busy && !actTwo.hidden && faceBack.classList.contains('is-present');
+    stage === 'letter' && !busy && !frozen;
 
   actTwo.addEventListener(
     'touchstart',
@@ -419,18 +406,23 @@ export const createWishStage = (options: {
 
   const showLetter = () => {
     actOne.hidden = true;
+    options.onLanternGone();
     actTwo.hidden = false;
     // 渗现期间只按「一页宽」布版，真正的分页等渗完再算（理由见 layoutFirstPage）。
     layoutFirstPage();
     void actTwo.offsetWidth;
     actTwo.classList.add('is-inking');
+    // 信里的字形要到这次布局才开始下载，`fonts.ready` 也才换成新的一轮；
+    // 换字后基线与分页都会变，必须重量。
+    void document.fonts.ready.then(() => {
+      if (!frozen && !actTwo.hidden) measurePages();
+    });
   };
 
   const settleInk = () => {
     // 渗完就摘掉遮罩、模糊与 will-change，正文回到完全锐利的常驻态。
     actTwo.classList.remove('is-inking');
     actTwo.classList.add('is-inked');
-    body.style.removeProperty('will-change');
     // 遮罩已经摘掉，现在才把盒子撑成整条多栏流并算出页数。
     measurePages();
   };
@@ -439,8 +431,7 @@ export const createWishStage = (options: {
    * 第二幕第一次落定时，让右下角的折角**明显地掀一次**。
    *
    * 触屏没有 hover 可以试探，而折角是「这封信还有下一页」的唯一视觉提示；
-   * 常驻的 `dogear-invite` 太轻，站主实测时根本没注意到它的存在。
-   * 这里只是把已有的那枚折角演一遍，不加任何新元素、新文案。
+   * 常驻的 `dogear-invite` 太轻，小屏上注意不到。
    * 减弱动效下不播——那时全页本来就静止。
    */
   let hintTimer = 0;
@@ -466,17 +457,21 @@ export const createWishStage = (options: {
     inviteTurn();
   };
 
+  // 光池亮起后一直留到离场：信纸碎裂时它仍照着，不提前撤。
+  const setPool = (opacity: number, scale: number) => {
+    pool.style.opacity = String(opacity);
+    pool.style.setProperty('--pool-scale', String(scale));
+  };
+
   const toLetter = () => {
-    if (!lanternIsInteractive() || busy) return;
+    if (!lanternIsInteractive()) return;
     stage = 'letter';
     scrollIntent = 0;
     options.onPull();
 
     if (reduceMotion.matches) {
-      pool.style.opacity = '1';
-      pool.style.setProperty('--pool-scale', '1');
+      setPool(1, 1);
       showLetter();
-      actTwo.classList.remove('is-inking');
       settleInk();
       focusEntry();
       return;
@@ -486,25 +481,14 @@ export const createWishStage = (options: {
     actOne.classList.add('is-pulling');
 
     // 灯飞出去的同时，光池从灯原来的位置涨开并留下。
-    window.setTimeout(() => {
-      tween(
-        POOL_MS,
-        (t) => {
-          pool.style.opacity = String(Math.min(1, t * 1.4));
-          pool.style.setProperty('--pool-scale', String(0.42 + t * 0.58));
-        },
-        () => {
-          pool.style.opacity = '1';
-          pool.style.setProperty('--pool-scale', '1');
-        },
-      );
+    later(() => {
+      cancelPool = startTween(POOL_MS, (t) => setPool(Math.min(1, t * 1.4), 0.42 + t * 0.58), () => {});
     }, RECOIL_DELAY_MS + 120);
 
     // 灯完全飞出画面之后才换幕，否则会看见灯与信同框。
-    window.setTimeout(() => {
-      actOne.classList.add('is-leaving');
+    later(() => {
       showLetter();
-      window.setTimeout(() => {
+      later(() => {
         settleInk();
         busy = false;
         focusEntry();
@@ -552,18 +536,22 @@ export const createWishStage = (options: {
 
   back.addEventListener('click', () => options.onExit());
 
+  const freeze = () => {
+    frozen = true;
+    cancelPending();
+    window.clearTimeout(hintTimer);
+  };
+
   /** 每次重新进入祝福页都从第一幕开始，拉灯与墨迹都重播一次。 */
   const reset = () => {
-    window.cancelAnimationFrame(frame);
-    window.clearTimeout(guard);
-    frame = 0;
+    cancelPending();
+    frozen = false;
     busy = false;
     scrollIntent = 0;
     stage = 'lantern';
     page = 0;
 
-    pool.style.opacity = '0';
-    pool.style.setProperty('--pool-scale', '0.42');
+    setPool(0, 0.42);
     actTwo.classList.remove('is-inking', 'is-inked', 'is-scroll-fallback');
     scrollFallback = false;
     body.style.removeProperty('width');
@@ -571,24 +559,16 @@ export const createWishStage = (options: {
     actTwo.hidden = true;
     turn.hidden = true;
     turnBack.hidden = true;
+    back.tabIndex = -1;
     window.clearTimeout(hintTimer);
     turn.classList.remove('is-turning', 'is-first-hint');
     turnBack.classList.remove('is-turning');
-    body.style.removeProperty('will-change');
     body.style.setProperty('--page', '0');
-    actOne.classList.remove('is-pulling', 'is-leaving');
+    actOne.classList.remove('is-pulling');
     actOne.hidden = false;
   };
 
   reset();
 
-  /*
-    自托管的悠哉字体是 `font-display: swap` 的：它下载完之后字形会整体换一次，
-    基线与分页都跟着变。不重量一次的话，横线会停在回退字体的位置上。
-  */
-  void document.fonts?.ready.then(() => {
-    if (!actTwo.hidden) measurePages();
-  });
-
-  return { reset, relayout: measurePages };
+  return { reset, freeze, relayout: measurePages };
 };

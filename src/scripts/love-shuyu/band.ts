@@ -53,19 +53,22 @@ export const NODE_S_END = 0.88;
 /** 生日入口所在的 s，位于全部节点之后。 */
 export const FINAL_STAR_S = 0.97;
 
-/** 与粒子归束使用同一起点：最后一个节点之后才开始向屏幕水平中心靠拢。 */
-const FINAL_CENTER_START_S = NODE_S_END + 0.006;
-const FINAL_CENTER_RANGE = FINAL_STAR_S - FINAL_CENTER_START_S;
+/**
+ * 尾段起点：从这里开始，曲线向屏幕水平中心靠拢，粒子同时归束成细流。
+ * 略晚于 NODE_S_END，最后一个时间节点附近的构图才不受影响。
+ */
+export const TAIL_START_S = NODE_S_END + 0.006;
+const TAIL_RANGE = FINAL_STAR_S - TAIL_START_S;
 
 const finalCenterProgress = (s: number) => {
-  const t = Math.min(1, Math.max(0, (s - FINAL_CENTER_START_S) / FINAL_CENTER_RANGE));
+  const t = Math.min(1, Math.max(0, (s - TAIL_START_S) / TAIL_RANGE));
   return t * t * (3 - 2 * t);
 };
 
 const finalCenterDerivative = (s: number) => {
-  const t = (s - FINAL_CENTER_START_S) / FINAL_CENTER_RANGE;
+  const t = (s - TAIL_START_S) / TAIL_RANGE;
   if (t <= 0 || t >= 1) return 0;
-  return (6 * t * (1 - t)) / FINAL_CENTER_RANGE;
+  return (6 * t * (1 - t)) / TAIL_RANGE;
 };
 
 /** s ∈ [0, 1] 上的曲线点。s = 0 是第一幕所在的带首。 */
@@ -91,10 +94,31 @@ export const bandTangent = (s: number, config: BandConfig, out = { x: 0, y: 0, z
   return out;
 };
 
+/** 节点中心最远离画面中线多少（1 = 贴边）。4:3 下是 0.956，留在界内。 */
+const MAX_REACH = 0.96;
+let narrowedBand = desktopBand;
+
+/**
+ * 曲线按视口选档。渲染、投影与时间线都从这里取，换档才会一起换。
+ *
+ * 比 4:3 更方的窗口装不下桌面幅度，按宽高比等比收窄；离中线最远的恒为最后一个
+ * 节点，只看它就够。幅度没变时返回同一个对象：粒子靠引用判断要不要重建。
+ */
+export const bandForViewport = () => {
+  if (window.innerHeight > window.innerWidth * 1.1) return portraitBand;
+  const last = bandPoint(NODE_S_END, desktopBand);
+  const halfWidth = -last.z * Math.tan((CAMERA_FOV * Math.PI) / 360) * (window.innerWidth / window.innerHeight);
+  const scale = (MAX_REACH * halfWidth) / Math.abs(last.x);
+  if (scale >= 1) return desktopBand;
+  const amplitude = desktopBand.amplitude * scale;
+  if (narrowedBand.amplitude !== amplitude) narrowedBand = { ...desktopBand, amplitude };
+  return narrowedBand;
+};
+
 export const nodeS = (index: number, count: number) =>
   count <= 1 ? NODE_S_START : NODE_S_START + (index * (NODE_S_END - NODE_S_START)) / (count - 1);
 
-/** 透视相机的垂直视野角（度）。曲线与相机是一套真相源，故与 galaxy.ts 共用这一处。 */
+/** 透视相机的垂直视野角（度）。曲线与相机是一套真相源，都放在这个文件里。 */
 export const CAMERA_FOV = 45;
 /** 相机在 s = 0 时略低于带首，让银河落在画面上部、把下半屏让给倒计时。 */
 export const CAMERA_LEAD_Y = -4.5;

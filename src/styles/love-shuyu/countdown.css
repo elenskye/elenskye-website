@@ -1,0 +1,187 @@
+/* ---------------- 第一幕 ---------------- */
+#act-one {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  transform: translate(-50%, -50%);
+  width: min(940px, calc(100vw - 48px));
+  text-align: center;
+  transition: opacity 200ms linear;
+}
+
+.eyebrow {
+  margin: 0 0 clamp(20px, 3vh, 32px);
+  font-size: clamp(0.8rem, 2.7vw, 0.9rem);
+  font-weight: 400;
+  letter-spacing: 0.42em;
+  text-indent: 0.42em;
+  color: var(--ink-soft);
+}
+
+.clock {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: clamp(6px, 2vw, 18px);
+}
+
+.unit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(8px, 1.4vh, 14px);
+  min-width: clamp(58px, 17vw, 140px);
+}
+
+.num {
+  font-family: var(--sans);
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(3rem, 13vw, 6.4rem);
+  line-height: 0.92;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-shadow: 0 0 26px rgba(3, 5, 12, 0.9), 0 0 60px rgba(3, 5, 12, 0.7);
+}
+
+.num-s {
+  color: var(--warm);
+}
+
+.num-s.beat {
+  animation: beat 620ms ease-out;
+}
+
+@keyframes beat {
+  0% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.cap {
+  font-size: clamp(0.7rem, 2.2vw, 0.82rem);
+  letter-spacing: 0.32em;
+  text-indent: 0.32em;
+  color: var(--ink-faint);
+}
+
+.sep {
+  align-self: center;
+  width: 3px;
+  height: 3px;
+  margin-top: clamp(-2.2rem, -5.5vw, -1rem);
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+
+.progress {
+  margin: clamp(36px, 6vh, 64px) auto 0;
+  max-width: min(460px, 80vw);
+}
+
+.track {
+  position: relative;
+  height: 1px;
+  background: rgba(169, 179, 214, 0.24);
+}
+
+.fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, rgba(127, 232, 210, 0.3), var(--warm));
+  box-shadow: 0 0 12px rgba(255, 217, 160, 0.5);
+  transition: transform 400ms ease-out;
+}
+
+.progress-text {
+  margin: 14px 0 0;
+  font-family: var(--sans);
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(0.76rem, 2.4vw, 0.84rem);
+  letter-spacing: 0.2em;
+  color: var(--ink-faint);
+}
+
+.reunion h1 {
+  margin: 0 0 24px;
+  font-size: clamp(2rem, 8vw, 3.4rem);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--warm);
+}
+
+.total {
+  margin: 0;
+  font-family: var(--sans);
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(1.6rem, 6vw, 2.6rem);
+  color: var(--ink);
+}
+
+/* ---------------- 滚动提示 ---------------- */
+#scroll-hint {
+  position: absolute;
+  left: 50%;
+  /* 固定层的下缘在手机上会被工具栏压住，底部这几件都要让开那一条。 */
+  bottom: calc(var(--chrome-bottom, 0px) + max(28px, env(safe-area-inset-bottom)));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  transition: opacity 320ms ease-out;
+}
+
+#scroll-hint.is-hidden {
+  opacity: 0;
+}
+
+.hint-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.4em;
+  text-indent: 0.4em;
+  color: var(--ink-faint);
+}
+
+.hint-arrow {
+  width: 18px;
+  height: 9px;
+  color: var(--teal);
+  filter: drop-shadow(0 0 5px rgba(127, 232, 210, 0.28));
+  animation: hint-arrow 2.6s ease-in-out infinite;
+}
+
+.hint-arrow svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.hint-arrow path {
+  fill: currentColor;
+}
+
+@keyframes hint-arrow {
+  0%,
+  18% {
+    transform: translateY(0);
+    opacity: 0.28;
+  }
+  58% {
+    transform: translateY(5px);
+    opacity: 0.82;
+  }
+  86%,
+  100% {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+}

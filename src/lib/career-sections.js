@@ -8,8 +8,14 @@
  *     value?: unknown,
  *   }
  * }} CareerSectionInput
+ *
+ * @typedef {{ heading: string, items: string }} CareerSkill
+ * @typedef {{ period: string, role: string, org: string, bullets: string[] }} CareerEntry
+ * @typedef {{ title: string, mode: 'simple', items: CareerSkill[] }
+ *   | { title: string, mode: 'detailed', entries: CareerEntry[] }} CareerSection
  */
 
+/** @param {unknown} value */
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
 
 /**
@@ -18,11 +24,12 @@ const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
  * while an intentionally empty, titled module remains visible.
  *
  * @param {unknown} value
+ * @returns {CareerSection[]}
  */
 export function normalizeCareerSections(value) {
   if (!Array.isArray(value)) return [];
 
-  return value.flatMap((candidate) => {
+  return value.flatMap(/** @returns {CareerSection[]} */ (candidate) => {
     /** @type {CareerSectionInput} */
     const section = candidate && typeof candidate === 'object' ? candidate : {};
     const title = cleanText(section.title);

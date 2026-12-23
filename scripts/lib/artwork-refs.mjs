@@ -1,5 +1,6 @@
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readWanderWorks } from './wander-works.mjs';
 
 /**
  * The images that get the artwork watermark: the `gallery` rows of Wander works
@@ -10,18 +11,13 @@ import { join } from 'node:path';
  * half-filled rows the same way the content schema does.
  */
 export async function listArtworkFiles(root) {
-  const refs = new Set();
-  const wander = join(root, 'src/content/wander');
-  for (const file of await readdir(wander)) {
-    if (!file.endsWith('.md')) continue;
-    const text = await readFile(join(wander, file), 'utf8');
-    const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
-    for (const match of frontmatter.matchAll(/^\s*-?\s*imageRef:\s*(.+?)\s*$/gm)) {
-      refs.add(match[1].replace(/^['"]|['"]$/g, ''));
+  const about = JSON.parse(await readFile(join(root, 'src/data/about-images.json'), 'utf8'));
+  const refs = new Set(about.artworkRefs);
+  for (const work of (await readWanderWorks(root)).values()) {
+    for (const { data } of Object.values(work)) {
+      for (const row of data.gallery ?? []) refs.add(row.imageRef);
     }
   }
-  const about = JSON.parse(await readFile(join(root, 'src/data/about-images.json'), 'utf8'));
-  for (const ref of about.artworkRefs ?? []) refs.add(ref);
   return [...refs]
     .filter((ref) => ref?.startsWith('public/'))
     .map((ref) => ref.slice('public/'.length))

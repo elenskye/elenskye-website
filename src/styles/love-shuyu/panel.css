@@ -1,0 +1,509 @@
+/* ---------------- 展开层 ---------------- */
+#node-panel {
+  --panel-anchor-y: 50%;
+  --panel-bridge: 24px;
+  /* 三段共用一条缓动与一套时长变量：改节奏只改这里，桌面与手机不会走偏。 */
+  --panel-ease: cubic-bezier(0.22, 0.61, 0.24, 1);
+  --t-bridge: 300ms;
+  /* 描边刻意做得比卡片短很多：它必须在卡片显现完成之前就跑完并淡掉，
+     这样屏幕上永远不会只剩一条金线在飘。 */
+  --t-trace: 380ms;
+  --t-trace-delay: 120ms;
+  --t-open: 660ms;
+  --t-open-delay: 150ms;
+  --t-fade: 420ms;
+  --t-close: 480ms;
+  position: absolute;
+  z-index: 4;
+  width: min(340px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+/* 收回星点：整张卡片（卡面、描边、引光）作为一个整体绕节点星缩放。
+   变换原点由脚本钉在节点上，所以缩放本身就是「朝节点收拢」，
+   不需要另算位移；也因此三者不可能再各走各的、留下孤立的金线。 */
+#node-panel.is-open {
+  pointer-events: auto;
+  animation: panel-emerge var(--t-open) var(--panel-ease) both;
+}
+
+#node-panel.is-closing {
+  pointer-events: none;
+  animation: panel-retract var(--t-close) cubic-bezier(0.45, 0, 0.7, 0.42) both;
+}
+
+@keyframes panel-emerge {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  26% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes panel-retract {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  /* 透明度一路撑到很后面才掉：卡片本体必须是最后消失的那个，
+     掉得早就把舞台让给了描边。 */
+  62% {
+    opacity: 0.82;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+
+/* 竖屏量高度阶段：卡片已在文档流里有尺寸，但既不可见也不参与压暗。 */
+#node-panel.is-measuring {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 方案 D：三个里程碑节点的卡片整体放慢约 15%，并多一层暖金外晕。 */
+#node-panel.is-milestone-panel {
+  --t-bridge: 345ms;
+  --t-trace: 715ms;
+  --t-trace-delay: 195ms;
+  --t-open: 760ms;
+  --t-open-delay: 175ms;
+  --t-fade: 500ms;
+  --t-close: 550ms;
+}
+
+#node-panel.is-milestone-panel .panel-surface {
+  border-color: rgba(255, 217, 160, 0.34);
+  box-shadow:
+    0 0 0 1px rgba(255, 217, 160, 0.08),
+    0 0 26px -6px rgba(255, 217, 160, 0.3);
+}
+
+.panel-surface {
+  position: relative;
+  z-index: 1;
+  min-height: 100%;
+  padding: 20px;
+  border: 1px solid rgba(127, 232, 210, 0.28);
+  border-radius: 12px;
+  background: rgba(4, 10, 16, 0.9);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  /* 方案 C：软边遮罩代替硬 clip-path 切边。遮罩比卡片宽 2.5 倍，
+     全透明段刚好铺满卡片宽度，靠 mask-position 滑过来完成擦除。 */
+  mask-size: 250% 100%;
+  -webkit-mask-size: 250% 100%;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+}
+
+/* 桌面端：先从节点铺出横向光线，再由接入点分成上下两束描摹卡片。 */
+#node-panel.is-desktop-panel::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  top: var(--panel-anchor-y);
+  width: var(--panel-bridge);
+  height: 1px;
+  background: linear-gradient(90deg, rgba(127, 232, 210, 0.2), rgba(255, 217, 160, 0.86));
+  box-shadow: 0 0 7px rgba(255, 217, 160, 0.46);
+  opacity: 0;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+
+#node-panel.is-desktop-panel[data-side='left']::before {
+  left: 100%;
+  transform-origin: right center;
+}
+
+#node-panel.is-desktop-panel[data-side='right']::before {
+  right: 100%;
+  background: linear-gradient(90deg, rgba(255, 217, 160, 0.86), rgba(127, 232, 210, 0.2));
+  transform-origin: left center;
+}
+
+#node-panel.is-desktop-panel.is-open::before {
+  animation: panel-bridge-open var(--t-bridge) var(--panel-ease) both;
+}
+
+/* 退场时引光不再单独播：它跟着整张卡片一起被收回节点。 */
+#node-panel.is-desktop-panel.is-closing::before {
+  opacity: 0.34;
+  transform: scaleX(1);
+}
+
+@keyframes panel-bridge-open {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  24% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0.34;
+    transform: scaleX(1);
+  }
+}
+
+.panel-border-trace {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* 减弱后的描边：更细、更淡、辉光更收，只作为入场的一道点缀。 */
+.panel-trace {
+  display: none;
+  fill: none;
+  stroke: rgba(255, 217, 160, 0.62);
+  stroke-width: 0.6;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 2px rgba(255, 217, 160, 0.42));
+}
+
+#node-panel.is-desktop-panel[data-side='left'] .panel-trace-right,
+#node-panel.is-desktop-panel[data-side='right'] .panel-trace-left {
+  display: block;
+}
+
+#node-panel.is-desktop-panel.is-open .panel-trace {
+  animation: panel-trace-open var(--t-trace) var(--panel-ease) var(--t-trace-delay) both;
+}
+
+/* 退场时描边完全不播：入场末尾它已经淡到 0，退场再动就成了孤立元素。 */
+#node-panel.is-desktop-panel.is-closing .panel-trace {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes panel-trace-open {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  86% {
+    opacity: 0.88;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+/* 卡片贴在节点左侧时，光从右边（靠节点那一侧）擦过来，反之亦然。
+   遮罩：透明段占 0–40%（正好一个卡片宽），52% 之后全实，中间 12% 是软边。 */
+#node-panel.is-desktop-panel[data-side='left'] .panel-surface {
+  mask-image: linear-gradient(90deg, transparent 0 40%, #000 52%, #000 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0 40%, #000 52%, #000 100%);
+  mask-position: 0% 0;
+  -webkit-mask-position: 0% 0;
+}
+
+#node-panel.is-desktop-panel[data-side='right'] .panel-surface {
+  mask-image: linear-gradient(270deg, transparent 0 40%, #000 52%, #000 100%);
+  -webkit-mask-image: linear-gradient(270deg, transparent 0 40%, #000 52%, #000 100%);
+  mask-position: 100% 0;
+  -webkit-mask-position: 100% 0;
+}
+
+/* 方案 A + C：擦除与透明度拆成两条动画，各走各的时长与曲线——
+   透明度先快后缓地收到 1，擦除稍慢跟上，读起来才是「淡入」而不是「刷过」。 */
+#node-panel.is-desktop-panel[data-side='left'].is-open .panel-surface {
+  animation:
+    panel-reveal-from-right var(--t-open) var(--panel-ease) var(--t-open-delay) both,
+    panel-fade-in var(--t-fade) ease-out var(--t-open-delay) both;
+}
+
+#node-panel.is-desktop-panel[data-side='right'].is-open .panel-surface {
+  animation:
+    panel-reveal-from-left var(--t-open) var(--panel-ease) var(--t-open-delay) both,
+    panel-fade-in var(--t-fade) ease-out var(--t-open-delay) both;
+}
+
+/* 退场时卡面保持完整，由 #node-panel 整体带着描边与引光一起绕节点收拢；
+   各走各的会变成「卡片没了，只剩一条金边在飘」。
+   必须用 !important：按边／按端的遮罩规则选择器权重比这条高，不压住的话
+   卡面会停在遮罩的「全隐藏」位置，退场全程一片空白——正是要修的那个 bug。 */
+#node-panel.is-closing .panel-surface {
+  animation: none !important;
+  opacity: 1 !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+
+@keyframes panel-reveal-from-right {
+  0% {
+    mask-position: 0% 0;
+    -webkit-mask-position: 0% 0;
+  }
+  100% {
+    mask-position: 100% 0;
+    -webkit-mask-position: 100% 0;
+  }
+}
+
+@keyframes panel-reveal-from-left {
+  0% {
+    mask-position: 100% 0;
+    -webkit-mask-position: 100% 0;
+  }
+  100% {
+    mask-position: 0% 0;
+    -webkit-mask-position: 0% 0;
+  }
+}
+
+/* 透明度自己走一条曲线：先冲到 0.62，再慢慢收满，边缘因此不会「啪」地出现。 */
+@keyframes panel-fade-in {
+  0% {
+    opacity: 0;
+  }
+  34% {
+    opacity: 0.62;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+
+/* 手机端：卡片向下展开，暖金移动边缘带着几颗极轻的粒子。 */
+.panel-mobile-edge {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  left: 1px;
+  right: 1px;
+  top: 0;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(255, 217, 160, 0.92) 22% 78%, transparent);
+  box-shadow: 0 0 7px rgba(255, 217, 160, 0.52);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.panel-mobile-edge::before,
+.panel-mobile-edge::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--warm);
+  box-shadow: 10px -2px 0 -0.5px rgba(255, 217, 160, 0.62), -7px 3px 0 -0.5px rgba(127, 232, 210, 0.46);
+}
+
+.panel-mobile-edge::before {
+  left: 22%;
+}
+
+.panel-mobile-edge::after {
+  right: 24%;
+  transform: scale(0.75);
+}
+
+/* 手机端整体再快一档：卡片就在指尖下方，等待感比桌面更明显。
+   这里的数值与 timeline.ts 的 closeMs() 必须一致，否则退场会被提前截断。 */
+#node-panel.is-mobile-panel {
+  --t-open: 560ms;
+  --t-fade: 360ms;
+  --t-close: 460ms;
+}
+
+#node-panel.is-mobile-panel.is-milestone-panel {
+  --t-open: 645ms;
+  --t-fade: 415ms;
+  --t-close: 530ms;
+}
+
+/* 手机端遮罩是纵向的：实心段在上、透明段在下，靠 mask-position 向上滑开。 */
+#node-panel.is-mobile-panel .panel-surface {
+  mask-size: 100% 250%;
+  -webkit-mask-size: 100% 250%;
+  mask-image: linear-gradient(180deg, #000 0 48%, transparent 60% 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0 48%, transparent 60% 100%);
+  mask-position: 0 100%;
+  -webkit-mask-position: 0 100%;
+}
+
+#node-panel.is-mobile-panel.is-open .panel-surface {
+  animation:
+    panel-mobile-reveal var(--t-open) var(--panel-ease) both,
+    panel-fade-in var(--t-fade) ease-out both;
+}
+
+#node-panel.is-mobile-panel.is-open .panel-mobile-edge {
+  display: block;
+  animation: panel-mobile-edge-open var(--t-open) var(--panel-ease) both;
+}
+
+/* 退场时暖金边缘同样不单独播——它正是手机端会看到的那条孤立金线。 */
+#node-panel.is-mobile-panel.is-closing .panel-mobile-edge {
+  display: none;
+}
+
+@keyframes panel-mobile-reveal {
+  0% {
+    mask-position: 0 100%;
+    -webkit-mask-position: 0 100%;
+  }
+  100% {
+    mask-position: 0 0%;
+    -webkit-mask-position: 0 0%;
+  }
+}
+
+@keyframes panel-mobile-edge-open {
+  0% {
+    top: 0;
+    opacity: 0;
+  }
+  12%,
+  82% {
+    opacity: 0.9;
+  }
+  100% {
+    top: calc(100% - 1px);
+    opacity: 0;
+  }
+}
+
+
+.node.is-detail-launch .node-star-mark {
+  animation: node-detail-launch 520ms ease-out;
+}
+
+@keyframes node-detail-launch {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.12);
+    filter: drop-shadow(0 0 12px rgba(255, 217, 160, 0.88));
+  }
+}
+
+#node-panel-close {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#node-panel-close:hover {
+  color: var(--warm);
+}
+
+/*
+  整张卡比屏幕还高（横屏手机）时由 timeline.ts 加上。只在这时才成为滚动容器：
+  overscroll-behavior 会截住滚轮，平时在卡片上滚动仍要能把它收掉。
+*/
+#node-panel.is-tall .panel-surface {
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(127, 232, 210, 0.3) transparent;
+}
+
+/* 关闭键跟着视窗走，不随内容滚出去；负边距让它不占正文的位置。
+   sticky 从内边距里侧起算，-14px 才等于平时离卡片边 6px 的位置。 */
+#node-panel.is-tall #node-panel-close {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  float: right;
+  right: auto;
+  margin: -14px -14px -30px 0;
+}
+
+.panel-date {
+  margin: 0 0 4px;
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.92rem;
+  letter-spacing: 0.08em;
+  color: var(--warm);
+}
+
+.panel-place {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+  font-size: 0.8rem;
+  letter-spacing: 0.16em;
+  color: var(--ink-soft);
+}
+
+.panel-place-icon {
+  flex: none;
+  color: var(--teal);
+}
+
+/*
+  横向永远铺满卡片。高度上限是为了让整张卡片留在屏内，但配 contain 时
+  竖图会缩到上限高度、在左右留出两条暗边（站主在移动端看到的正是这个）。
+  改用 cover：宽度铺满，只把纵向超出上限的那部分等比裁掉——裁掉的量恰好
+  等于原先浪费成暗边的量，屏幕够高时（竖图自然高度不触上限）不裁切。
+*/
+#node-panel-photo {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/*
+  2026.02.25 是站主明确批准的单图例外：原片很高，通用 contain 会在移动端
+  留出两条大面积暗边。改用 4:5 满幅视窗并等比 cover，只裁掉上方列车与下方
+  地面的冗余，人物和镜框不做拉伸。
+*/
+#node-panel[data-node-id='07'] #node-panel-photo {
+  aspect-ratio: 4 / 5;
+  max-height: none;
+  object-fit: cover;
+  object-position: center 55%;
+  background: transparent;
+}
+
+.panel-body {
+  margin: 14px 0 0;
+  font-weight: 300;
+  font-size: 0.9rem;
+  line-height: 1.9;
+  color: var(--ink);
+}

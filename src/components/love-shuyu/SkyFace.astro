@@ -1,0 +1,110 @@
+---
+import { CakeSlice, Music } from '@lucide/astro';
+import { copy } from '../../data/love-shuyu-copy';
+import MemoryStream from './MemoryStream.astro';
+import NodePanel from './NodePanel.astro';
+
+// 与银河粒子分层的稀疏星点。
+//
+// 它们铺在一片比视口高得多的**虚拟天幕**上，随滚动缓慢反向漂移，因此第一幕
+// 与第二幕看到的是不同的星。这一点是必须的：整个 #flip-root 是 fixed，星点
+// 若只铺满一屏就会纹丝不动地钉在视口上，读起来像贴在玻璃上的一张贴图。
+const SKY_SPAN_VH = 220;
+// 三分之一是四角星（复用节点那条自绘 ✦ 路径，视觉语言统一），其余是小圆点。
+const ambientStars = Array.from({ length: 42 }, (_, index) => {
+  const isStar = index % 3 === 0;
+  const sizeStep = index % 5;
+  return {
+    // 固定分布避免刷新时布局跳动；互质步长铺开，不会出现肉眼可见的网格。
+    left: `${(7 + index * 41) % 96}%`,
+    top: `${(3 + index * 37) % 97}%`,
+    isStar,
+    size: isStar ? 4 + (sizeStep % 3) : 1 + (sizeStep % 3) * 0.5,
+    delay: `-${((index * 1.73) % 9).toFixed(2)}s`,
+    duration: `${(6.2 + (index * 1.91) % 5).toFixed(2)}s`,
+    tone: index % 3,
+  };
+});
+---
+
+<canvas id="galaxy" aria-hidden="true"></canvas>
+<div class="fallback-sky" aria-hidden="true"></div>
+<div class="ambient-twinkles" aria-hidden="true">
+  <div class="ambient-sky" id="ambient-sky" style={`height:${SKY_SPAN_VH}vh`}>
+    {ambientStars.map((star) => (
+      <span
+        class={`ambient-twinkle ambient-twinkle-${star.tone}${star.isStar ? ' is-star' : ' is-dot'}`}
+        style={`--twinkle-left:${star.left};--twinkle-top:${star.top};--twinkle-size:${star.size}px;--twinkle-delay:${star.delay};--twinkle-duration:${star.duration}`}
+      >
+        {star.isStar && (
+          <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+            <path d="M12 0C13.1 7.7 16.3 10.9 24 12C16.3 13.1 13.1 16.3 12 24C10.9 16.3 7.7 13.1 0 12C7.7 10.9 10.9 7.7 12 0Z" />
+          </svg>
+        )}
+      </span>
+    ))}
+  </div>
+</div>
+
+<main>
+  {/* 第一幕 */}
+  {/* tabindex="-1"：从祝福页回来时焦点落回这里，回到页面开头。 */}
+  <section id="act-one" tabindex="-1">
+    <p class="eyebrow" id="countdown-label">{copy.countdownLabel}</p>
+
+    <div class="clock" id="clock" role="timer">
+      <div class="unit"><span class="num" id="d">--</span><span class="cap">天</span></div>
+      <span class="sep" aria-hidden="true"></span>
+      <div class="unit"><span class="num" id="h">--</span><span class="cap">时</span></div>
+      <span class="sep" aria-hidden="true"></span>
+      <div class="unit"><span class="num" id="m">--</span><span class="cap">分</span></div>
+      <span class="sep" aria-hidden="true"></span>
+      <div class="unit"><span class="num num-s" id="s">--</span><span class="cap">秒</span></div>
+    </div>
+
+    <p class="sr-only" id="clock-text" aria-live="polite"></p>
+
+    <div class="progress" id="progress">
+      <div class="track"><span class="fill" id="progress-fill"></span></div>
+      <p class="progress-text" id="progress-text"></p>
+    </div>
+
+    <div class="reunion" id="reunion" hidden>
+      <h1>{copy.reunionTitle}</h1>
+      <p class="eyebrow">{copy.reunionLabel}</p>
+      <p class="total" id="total"></p>
+    </div>
+
+    {/* 只有在自动播放被浏览器拦下时才由脚本显示；成功自动播放则永不出现。 */}
+    <button type="button" id="music-hint" aria-label={copy.musicHint} hidden>
+      <Music size={18} stroke-width={1.6} aria-hidden="true" />
+    </button>
+  </section>
+
+  <div id="scroll-hint" aria-hidden="true">
+    <span class="hint-label">{copy.scrollHint}</span>
+    <span class="hint-arrow">
+      <svg viewBox="0 0 18 9" focusable="false" aria-hidden="true">
+        <path d="M1 1.25H17L9 7.5Z" />
+      </svg>
+    </span>
+  </div>
+
+  {/* 第二幕：节点由脚本按曲线投影生成并定位 */}
+  <div id="timeline-nodes"></div>
+
+  <MemoryStream />
+
+  {/* 银河尽头最亮的一颗星：生日入口 */}
+  <button type="button" id="wish-button">
+    <span class="star-core" aria-hidden="true">
+      <span class="star-gate-orbit"></span>
+      <CakeSlice class="star-gate-icon" size={26} stroke-width={1.7} />
+      <span class="star-gate-spark star-gate-spark-a"></span>
+      <span class="star-gate-spark star-gate-spark-b"></span>
+    </span>
+    <span class="star-label has-hearts" id="wish-button-text">{copy.starIdle}</span>
+  </button>
+
+  <NodePanel />
+</main>

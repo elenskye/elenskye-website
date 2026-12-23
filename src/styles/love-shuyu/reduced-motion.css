@@ -1,0 +1,156 @@
+/* ---------------- 减弱动效：全部静止 ---------------- */
+@media (prefers-reduced-motion: reduce) {
+  #face-back,
+  #face-back.is-present,
+  #act-one,
+  #node-panel,
+  .node,
+  .node-star-mark,
+  #music-hint,
+  #memory-stream,
+  #wish-button,
+  .fill,
+  #scroll-hint,
+  #postcard-back-button {
+    transition: none !important;
+  }
+
+  .num-s.beat,
+  .hint-arrow,
+  .ambient-twinkle,
+  #node-panel,
+  #music-hint,
+  .lantern,
+  .lantern-sway,
+  #lantern-pull,
+  .lantern-hint,
+  .wish-star,
+  .memory-lane,
+  .memory-track,
+  .memory-glint,
+  #memory-stream::before,
+  #memory-stream::after,
+  .memory-cell::after,
+  .lyric-line,
+  .lyric-char,
+  .dust-mote,
+  .firefly,
+  #postcard-back-button svg,
+  .back-star-stop,
+  .letter-body,
+  .stain-drift,
+  .dogear-flap,
+  .milestone-echo,
+  .node.is-detail-launch .node-star-mark,
+  .node.is-detail-launch .node-star-mark::after,
+  .panel-surface,
+  .panel-trace,
+  .panel-mobile-edge,
+  .star-core,
+  .star-core::after {
+    animation: none !important;
+  }
+
+  .panel-surface {
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+    opacity: 1 !important;
+  }
+
+  /* 量高那一刻仍要藏着，否则卡片会先在顶上闪一下。 */
+  #node-panel:not(.is-measuring) {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  /* 引光直接停在展开后的样子。 */
+  #node-panel.is-desktop-panel.is-open::before {
+    animation: none;
+    opacity: 0.34;
+    transform: scaleX(1);
+  }
+
+  /* 减弱动效下不做穿越：背面直接就位，光流永不出现。 */
+  #face-back {
+    transform: none !important;
+  }
+
+  #gate-flash,
+  #letter-dust,
+  .dust {
+    display: none !important;
+  }
+
+  /* 祝福页全部静止：灯不摇不呼吸，信直接是渗完的锐利状态。 */
+  .lantern-hint {
+    opacity: 1 !important;
+  }
+
+  .letter-body {
+    opacity: 1 !important;
+    filter: none !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+    transition: none !important;
+  }
+
+  .dogear-flap {
+    transform: none !important;
+  }
+
+  /* 青晕停在起点，`will-change` 也一并摘掉：静止的层不该常驻合成层。 */
+  .stain-drift {
+    transform: none !important;
+    will-change: auto !important;
+  }
+
+  /* 萤火的常驻亮度写在动画里，停掉动画得把它补回来，否则五点全是透明的。 */
+  .firefly {
+    opacity: 0.36 !important;
+    translate: none !important;
+  }
+
+  .wish-lyric {
+    filter: none !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .wish-lyric.is-visible,
+  .lyric-line,
+  .lyric-char {
+    opacity: 1 !important;
+    filter: none !important;
+    text-shadow: none !important;
+  }
+
+  .panel-border-trace,
+  .panel-mobile-edge {
+    display: none !important;
+  }
+
+  .ambient-twinkle {
+    opacity: 0.5;
+    transform: none;
+  }
+
+  .memory-track {
+    transform: none !important;
+    will-change: auto;
+  }
+
+  .memory-lane {
+    translate: none !important;
+    will-change: auto;
+  }
+
+  .memory-glint {
+    opacity: 0.26 !important;
+    transform: none !important;
+  }
+
+  .wish-star {
+    opacity: 0.5;
+    scale: 1;
+  }
+}

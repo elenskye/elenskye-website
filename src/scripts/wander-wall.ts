@@ -85,8 +85,11 @@ const setupWanderWall = () => {
   };
 
   expandButton?.addEventListener('click', () => {
+    const firstRevealed = [...cards].find((card) => card.hidden);
     state.expanded = true;
     applyFilter();
+    // 按钮随即消失，把焦点交给第一张新露出的卡，键盘才能接着往下走。
+    firstRevealed?.focus();
   });
 
   // The selected topic carries the Vermilion selection slide (synced from
@@ -149,23 +152,27 @@ const setupWanderWall = () => {
           : `${state.categories.size}${root.dataset.selectedSuffix || ''}`;
     };
 
+    // 选中状态以复选框为准：后退或刷新时浏览器会自己恢复勾选，不触发 change。
+    const syncCategories = () => {
+      state.categories = new Set([...boxes].filter((box) => box.checked).map((box) => box.value));
+      syncLabel();
+      applyFilter();
+    };
+
     boxes.forEach((box) => {
-      box.addEventListener('change', () => {
-        if (box.checked) state.categories.add(box.value);
-        else state.categories.delete(box.value);
-        syncLabel();
-        applyFilter();
-      });
+      box.addEventListener('change', syncCategories);
     });
 
     clearButton.addEventListener('click', () => {
-      state.categories.clear();
       boxes.forEach((box) => {
         box.checked = false;
       });
-      syncLabel();
-      applyFilter();
+      syncCategories();
     });
+
+    // 有的浏览器在脚本跑完之后才恢复，pageshow 时再对一次。
+    syncCategories();
+    window.addEventListener('pageshow', syncCategories);
   });
 
   document.querySelectorAll<HTMLImageElement>('.wander-card img').forEach((image) => {
@@ -181,7 +188,6 @@ const setupWanderWall = () => {
     if (!image.complete) image.addEventListener('load', layoutWanderWall, { once: true });
   });
 
-  applyFilter();
 };
 
 window.addEventListener('load', layoutWanderWall);

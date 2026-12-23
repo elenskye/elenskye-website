@@ -1,4 +1,4 @@
-// Phase 18-3 时间线数据。
+// /love-shuyu/ 的时间线数据。
 //
 // 站主填写区：`place`、`body`、`alt` 全部由站主给定，Agent 不代拟内容。
 // 日期与顺序已由站主确认，不要擅自改动。
@@ -30,8 +30,6 @@ export interface TimelineNode {
   alt: string;
 }
 
-const realPhotoIds = new Set(['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11']);
-
 // 三段文字都是必填：漏写会在这里编译报错，而不是把占位文案带上线。
 type TimelineSeed = Omit<TimelineNode, 'photo'>;
 
@@ -52,7 +50,7 @@ const seeds: TimelineSeed[] = [
 
 export const timelineNodes: TimelineNode[] = seeds.map((node) => ({
   ...node,
-  photo: `/love-shuyu/photos/${node.id}.${realPhotoIds.has(node.id) ? 'jpg' : 'svg'}`,
+  photo: `/love-shuyu/photos/${node.id}.jpg`,
 }));
 
 /** `2026-02-03` → `2026.02.03`，节点旁的常态显示。 */

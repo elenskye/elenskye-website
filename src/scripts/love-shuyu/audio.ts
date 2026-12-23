@@ -1,27 +1,28 @@
-// 背景音乐：主界面与祝福页各一首单曲循环，两页切换时三秒交叉淡入淡出。
+// 背景音乐：主界面与祝福页各一首单曲循环，两页切换时错开着交叉淡入淡出，
+// 整段 4.5 秒，只重叠 0.7 秒。
 //
-// 页面要求「绝对干净、无多余 UI」，所以这里没有任何可见控件。
+// 页面要求「绝对干净、无多余 UI」：唯一的可见控件是起播受阻时才现身的音符。
 // 自动播放的现实：Chrome / Safari / Firefox 只在页面已获得用户激活手势、
 // 或该站点媒体互动分足够高时才允许有声播放，隐藏元素或脚本自点都不算激活。
-// 因此策略是——加载即尝试，被拦下就静默挂一次性手势监听，用户第一次
-// 触摸／点击／按键时无感接上。手机上滑动结束的 touchend 即构成激活，
+// 因此策略是——加载即尝试，被拦下就挂手势监听，每次触摸／点击／按键都再试，
+// 直到真的出声才撤。手机上滑动结束的 touchend 即构成激活，
 // 实际体验是「刚开始滚动就有音乐」。
 //
 // 音量必须走 Web Audio 的 GainNode：iOS Safari 上 HTMLMediaElement.volume
-// 是只读的，直接赋值不会有任何效果，三秒淡入淡出会退化成硬切。
+// 是只读的，直接赋值不会有任何效果，淡入淡出会退化成硬切。
 
-import { clamp } from './dom';
+import { startTween } from './tween';
 
 // 交叉淡入淡出：旧曲先退干净，新曲晚一拍才进来，只留一点点重叠。
-// 两条同时跑（原来的做法）听起来会挤在一起、很急促。
+// 两条同时跑听起来会挤在一起、很急促。
 /** 旧曲淡出时长。 */
 const FADE_OUT_MS = 2600;
 /** 新曲淡入时长。 */
 const FADE_IN_MS = 2600;
 /** 两条曲线的重叠时长；新曲起步时刻 = FADE_OUT_MS - FADE_OVERLAP_MS。 */
 const FADE_OVERLAP_MS = 700;
-/** 整段切换的墙钟长度，供文档与调用方参考。 */
-export const MUSIC_SWITCH_MS = FADE_OUT_MS - FADE_OVERLAP_MS + FADE_IN_MS;
+/** 静音开关与中断后恢复用的短淡变。 */
+const QUICK_FADE_MS = 420;
 
 type TrackName = 'sky' | 'wish';
 type EffectName = 'pull' | 'page';
@@ -34,9 +35,9 @@ const EFFECT_LEVELS: Record<EffectName, number> = {
 
 export interface MusicController {
   /** 淡向主界面曲。 */
-  toSky: (immediate?: boolean) => void;
+  toSky: () => void;
   /** 淡向祝福曲，每次进入都从头播放。 */
-  toWish: (immediate?: boolean) => void;
+  toWish: () => void;
   /** 拉绳触发时播放一次真实的拉链开关声。 */
   pull: () => void;
   /** 信纸前后翻页时播放一次纸张翻动声。 */
@@ -48,6 +49,7 @@ interface Track {
   gain: GainNode | null;
   /** Web Audio 不可用时的回退音量，用 element.volume 逼近。 */
   fallbackVolume: number;
+  cancelFallbackRamp: () => void;
 }
 
 interface Effect {
@@ -67,13 +69,13 @@ export const createMusic = (options: {
   page: HTMLAudioElement;
   /** 自动播放被浏览器拦下、开始等待用户手势时调用一次。 */
   onBlocked?: () => void;
-  /** 音乐真正响起来时调用一次。 */
+  /** 每次有曲子真正响起来时调用。 */
   onPlaying?: () => void;
 }): MusicController => {
   let context: AudioContext | null = null;
   const tracks: Record<TrackName, Track> = {
-    sky: { element: options.sky, gain: null, fallbackVolume: 0 },
-    wish: { element: options.wish, gain: null, fallbackVolume: 0 },
+    sky: { element: options.sky, gain: null, fallbackVolume: 0, cancelFallbackRamp: () => {} },
+    wish: { element: options.wish, gain: null, fallbackVolume: 0, cancelFallbackRamp: () => {} },
   };
   const effects: Record<EffectName, Effect> = {
     pull: { element: options.pull, gain: null, buffer: null, source: null },
@@ -146,41 +148,42 @@ export const createMusic = (options: {
   }
 
   let current: TrackName = 'sky';
+  /** 切歌轮次。起播结果回来时轮次已变，就不许再动音量。 */
+  let turn = 0;
   let muted = false;
   let fadeOutTimer = 0;
+  /** 新曲还没轮到出声时非零。 */
   let enterTimer = 0;
+  /** 这一轮的曲子已经响过；之后若停了就是被系统打断。 */
+  let sounded = false;
 
-  /** 无 Web Audio 时的 rAF 音量渐变；iOS 上 volume 只读，这里等于硬切，可接受。 */
-  const fallbackRamp = (track: Track, target: number, durationMs: number, delayMs = 0) => {
+  /** 无 Web Audio 时的音量渐变；iOS 上 volume 只读，这里等于硬切，可接受。 */
+  const fallbackRamp = (track: Track, target: number, durationMs: number) => {
+    track.cancelFallbackRamp();
     const from = track.fallbackVolume;
-    const startedAt = performance.now() + delayMs;
-    const step = (now: number) => {
-      const t = durationMs <= 0 ? 1 : clamp((now - startedAt) / durationMs, 0, 1);
+    const apply = (t: number) => {
       track.fallbackVolume = from + (target - from) * t;
       try {
-        track.element.volume = clamp(track.fallbackVolume, 0, 1);
+        track.element.volume = track.fallbackVolume;
       } catch {
         // iOS：volume 只读，忽略。
       }
-      if (t < 1) window.requestAnimationFrame(step);
     };
-    window.requestAnimationFrame(step);
+    if (durationMs <= 0) apply(1);
+    else track.cancelFallbackRamp = startTween(durationMs, apply, () => {});
   };
 
-  const ramp = (track: Track, target: number, durationMs: number, delayMs = 0) => {
+  const ramp = (track: Track, target: number, durationMs: number) => {
     const value = muted ? 0 : target;
     if (track.gain && context) {
       const now = context.currentTime;
-      const start = now + delayMs / 1000;
       // 先把曲线锚在当前值上，否则上一段 ramp 未走完时会从旧起点跳变。
       track.gain.gain.cancelScheduledValues(now);
       track.gain.gain.setValueAtTime(track.gain.gain.value, now);
-      // 延迟期间保持不动，到点再起步——这样两条曲线才是错开的，不是挤在一起。
-      if (delayMs > 0) track.gain.gain.setValueAtTime(track.gain.gain.value, start);
-      track.gain.gain.linearRampToValueAtTime(value, start + Math.max(0.001, durationMs / 1000));
+      track.gain.gain.linearRampToValueAtTime(value, now + Math.max(0.001, durationMs / 1000));
       return;
     }
-    fallbackRamp(track, value, durationMs, delayMs);
+    fallbackRamp(track, value, durationMs);
   };
 
   /** 现在是否真的在出声。context 挂起时元素虽在走，但一点声音都没有。 */
@@ -190,20 +193,21 @@ export const createMusic = (options: {
   /**
    * 尝试起播。被拦下时抛出，由调用方决定是否挂手势监听。
    *
-   * **绝对不要 `await context.resume()`。** 没有用户激活时，Chrome 让被自动播放
+   * **绝对不要单独 `await context.resume()`。** 没有用户激活时，Chrome 让被自动播放
    * 策略挡住的 `resume()` promise 一直 pending，永远不 reject——await 它会把整条
-   * 链挂死在这里：`element.play()` 不会被调用，返回的 promise 不会 settle，
-   * 调用方的 .catch 永远不执行，于是提示音符不出现、手势监听也从没挂上。
-   * 这正是站主在真实浏览器里遇到的那个「点什么都没反应」。
+   * 链挂死在这里，调用方的 .catch 永远不执行，于是提示音符不出现、手势监听也从没
+   * 挂上。所以只等 resumeMs。
    */
-  const play = async (track: Track) => {
+  const play = async (track: Track, resumeMs: number) => {
     await track.element.play();
     if (!context) return;
 
-    if (context.state === 'suspended') {
-      // 只发不等。拿得到激活时它很快就 running，拿不到就一直挂着，与我们无关。
-      void context.resume();
-      await new Promise((resolve) => window.setTimeout(resolve, 80));
+    // iOS 被来电等打断时是 interrupted，不只有 suspended。
+    if (context.state !== 'running') {
+      await Promise.race([
+        context.resume(),
+        new Promise((resolve) => window.setTimeout(resolve, resumeMs)),
+      ]);
     }
 
     if (context.state !== 'running') {
@@ -219,7 +223,7 @@ export const createMusic = (options: {
    * 而页面上所有反馈——提示音符、手势监听——都挂在这个 promise 的两个分支上。
    * 不限时的话，一次挂死就等于整套音乐逻辑静悄悄地消失，用户点什么都没反应。
    */
-  const playWithTimeout = (track: Track) =>
+  const playWithTimeout = (track: Track, resumeMs: number) =>
     new Promise<void>((resolve, reject) => {
       let settled = false;
       const guard = window.setTimeout(() => {
@@ -234,7 +238,7 @@ export const createMusic = (options: {
         if (error) reject(error);
         else resolve();
       };
-      play(track).then(() => finish(), finish);
+      play(track, resumeMs).then(() => finish(), finish);
     });
 
   /**
@@ -302,74 +306,93 @@ export const createMusic = (options: {
     waitingForGesture = true;
     options.onBlocked?.();
 
-    const attempt = () => {
-      void playWithTimeout(tracks[current])
-        .then(() => {
-          waitingForGesture = false;
-          disarm();
-          ramp(tracks[current], 1, FADE_IN_MS);
-          announcePlaying();
-        })
-        .catch(() => {
-          // 该手势仍不构成激活（例如 wheel），继续等下一次。
-        });
-    };
-
-    const disarm = () => {
-      for (const type of GESTURES) window.removeEventListener(type, attempt, true);
-    };
-
     for (const type of GESTURES) {
-      window.addEventListener(type, attempt, { capture: true, passive: true });
+      window.addEventListener(type, onGesture, { capture: true, passive: true });
     }
   };
 
-  /** 让某一轨从头开始出声。fadeMs 为 0 表示直接到位。 */
-  const enter = (name: TrackName, fadeMs: number) => {
-    // 祝福曲每次进入都从头开始；主界面曲是常驻底噪，从上次位置续上。
-    if (name === 'wish') tracks.wish.element.currentTime = 0;
-    void playWithTimeout(tracks[name])
-      .then(() => {
-        ramp(tracks[name], 1, fadeMs);
-        announcePlaying();
-      })
-      .catch(() => armGestureFallback());
+  const disarm = () => {
+    waitingForGesture = false;
+    for (const type of GESTURES) window.removeEventListener(type, onGesture, true);
   };
 
-  const switchTo = (next: TrackName, immediate: boolean) => {
-    if (next === current && !tracks[next].element.paused) return;
+  /** 让当前这首出声。只有本轮的结果算数，切过歌之后才回来的一律作废。 */
+  const begin = (fadeMs: number, resumeMs = 80) => {
+    const track = tracks[current];
+    const beginTurn = turn;
+    void playWithTimeout(track, resumeMs).then(
+      () => {
+        if (beginTurn !== turn) return;
+        disarm();
+        sounded = true;
+        ramp(track, 1, fadeMs);
+        announcePlaying();
+      },
+      () => {
+        // 一次点击会连发几个手势事件，其中一个成功了就不必理会其余的失败。
+        if (beginTurn === turn && !(sounded && isAudible())) armGestureFallback();
+      },
+    );
+  };
+
+  /**
+   * 还没轮到新曲：借手势先解锁（iOS 上每个 `<audio>` 都要在手势里调过 play()），
+   * 一响就停，到点再由 enter() 正式起播。没停的那首还在退场，不用解锁。
+   */
+  const unlock = () => {
+    const track = tracks[current];
+    if (!track.element.paused) return;
+    ramp(track, 0, 0);
+    void context?.resume();
+    const unlockTurn = turn;
+    void track.element.play().then(
+      () => {
+        if (enterTimer && unlockTurn === turn) track.element.pause();
+      },
+      () => {},
+    );
+  };
+
+  const onGesture = () => {
+    if (enterTimer) unlock();
+    else begin(FADE_IN_MS);
+  };
+
+  /** 轮到当前这首进场。fadeMs 为 0 表示直接到位。 */
+  const enter = (fadeMs: number) => {
+    enterTimer = 0;
+    // 祝福曲每次进入都从头开始；主界面曲是常驻底噪，从上次位置续上。
+    if (current === 'wish') tracks.wish.element.currentTime = 0;
+    begin(fadeMs);
+  };
+
+  /** 响过之后被系统打断（切应用、来电）才接一次；接不上由 begin() 挂回手势监听。 */
+  const recover = () => {
+    if (document.hidden || muted || enterTimer || !sounded || isAudible()) return;
+    begin(QUICK_FADE_MS, 1000);
+  };
+  document.addEventListener('visibilitychange', recover);
+  context?.addEventListener('statechange', recover);
+
+  const switchTo = (next: TrackName) => {
+    if (next === current) return;
     const previous = current;
     current = next;
+    turn += 1;
+    sounded = false;
     window.clearTimeout(fadeOutTimer);
     window.clearTimeout(enterTimer);
 
-    if (immediate) {
-      if (previous !== next) {
-        ramp(tracks[previous], 0, 0);
-        tracks[previous].element.pause();
-      }
-      enter(next, 0);
-      return;
-    }
-
-    if (previous === next) {
-      enter(next, FADE_IN_MS);
-      return;
-    }
-
     // 旧曲先退干净。淡出走完才真正暂停：提前暂停会把尾巴切掉。
     ramp(tracks[previous], 0, FADE_OUT_MS);
-    fadeOutTimer = window.setTimeout(() => {
-      if (current !== previous) tracks[previous].element.pause();
-    }, FADE_OUT_MS);
+    fadeOutTimer = window.setTimeout(() => tracks[previous].element.pause(), FADE_OUT_MS);
 
     // 新曲晚一拍才起播，只与旧曲的尾巴重叠 FADE_OVERLAP_MS。
     // 起播本身也要延后，不能只延后音量曲线——否则等它该被听见时，
     // 歌已经空放过去将近两秒了，而祝福曲必须从头听。
-    enterTimer = window.setTimeout(() => {
-      if (current !== next) return;
-      enter(next, FADE_IN_MS);
-    }, Math.max(0, FADE_OUT_MS - FADE_OVERLAP_MS));
+    enterTimer = window.setTimeout(() => enter(FADE_IN_MS), FADE_OUT_MS - FADE_OVERLAP_MS);
+    // 切歌多半就发生在一次点按里，趁现在解锁，到点才响得起来。
+    unlock();
   };
 
   // 不可见的静音退路：不占任何视觉，站主自己知道就行。
@@ -377,7 +400,11 @@ export const createMusic = (options: {
     if (event.key !== 'm' && event.key !== 'M') return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     muted = !muted;
-    ramp(tracks[current], 1, 420);
+    // 静音要盖住两首：切歌途中退场的那首也还在响。解除时只恢复当前这首，
+    // 它若还没轮到起播，就留给 enter() 自己淡入。
+    if (muted) Object.values(tracks).forEach((track) => ramp(track, 0, QUICK_FADE_MS));
+    else if (!enterTimer && !tracks[current].element.paused) ramp(tracks[current], 1, QUICK_FADE_MS);
+    recover();
     for (const [name, effect] of Object.entries(effects) as [EffectName, Effect][]) {
       effect.element.muted = muted;
       // 正在响的那一声也要立刻掐掉，静音不该等它自然播完。
@@ -396,25 +423,21 @@ export const createMusic = (options: {
     }
   });
 
-  for (const track of Object.values(tracks)) {
-    track.element.loop = true;
-  }
-
   // 页面隐藏时不停音乐：切走再切回还在同一段，比每次重来自然。
 
-  switchTo('sky', true);
+  enter(0);
 
   // 兜底看门狗：不管是哪条路径出了岔（play 的 promise 既不 resolve 也不 reject、
   // context 停在 suspended、解码失败……），只要开场两秒还没真的出声，就一律
   // 当作被拦下，把提示音符放出来并挂上手势监听。
-  // 站主遇到的正是「什么信号都没有」，所以这里不能只依赖 catch 链。
+  // 不能只依赖 catch 链：它可能什么信号都不给。
   window.setTimeout(() => {
     if (!isAudible()) armGestureFallback();
   }, 2000);
 
   return {
-    toSky: (immediate = false) => switchTo('sky', immediate),
-    toWish: (immediate = false) => switchTo('wish', immediate),
+    toSky: () => switchTo('sky'),
+    toWish: () => switchTo('wish'),
     pull: () => playEffect('pull'),
     turnPage: () => playEffect('page'),
   };

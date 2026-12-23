@@ -2,7 +2,7 @@
 import { ChevronLeft, ChevronRight } from '@lucide/astro';
 import aboutImages from '../data/about-images.json';
 import type { Locale } from '../data/site';
-import { toPublicAssetUrl } from '../lib/assets';
+import { toPublicAssetUrl } from '../lib/assets.js';
 
 interface Props {
   locale: Locale;
@@ -49,6 +49,16 @@ const labels =
 </aside>
 <script is:inline>
   (() => {
+    // 从 from 起按 step 方向找第一张没加载失败的，最多绕一圈；都失败了返回 -1。
+    // 列表里可能有重复的图，不能拿失败的张数和列表长度比来判断。
+    const findUsable = (list, failed, from, step) => {
+      for (let i = 0; i < list.length; i += 1) {
+        const index = (((from + i * step) % list.length) + list.length) % list.length;
+        if (!failed.has(list[index])) return index;
+      }
+      return -1;
+    };
+
     // Portrait slot: pick one at random on every page load.
     const portrait = document.querySelector('.about-portrait');
     if (portrait) {
@@ -56,20 +66,13 @@ const labels =
       const img = portrait.querySelector('img');
       const failed = new Set();
       let index = list.length > 1 ? Math.floor(Math.random() * list.length) : 0;
-      const show = () => {
-        if (failed.size >= list.length) {
-          portrait.hidden = true;
-          return;
-        }
-        while (failed.has(list[index])) index = (index + 1) % list.length;
-        img.src = list[index];
-      };
       img.addEventListener('error', () => {
         failed.add(list[index]);
-        index = (index + 1) % list.length;
-        show();
+        index = findUsable(list, failed, index + 1, 1);
+        if (index === -1) portrait.hidden = true;
+        else img.src = list[index];
       });
-      show();
+      img.src = list[index];
       if (img.complete && img.naturalWidth === 0) img.dispatchEvent(new Event('error'));
     }
 
@@ -80,19 +83,16 @@ const labels =
       const img = artwork.querySelector('img');
       const failed = new Set();
       let index = 0;
+      let direction = 1;
       const show = (delta) => {
-        if (failed.size >= list.length) {
-          artwork.hidden = true;
-          return;
-        }
-        do {
-          index = (index + delta + list.length) % list.length;
-        } while (failed.has(list[index]));
-        img.src = list[index];
+        direction = delta;
+        index = findUsable(list, failed, index + delta, delta);
+        if (index === -1) artwork.hidden = true;
+        else img.src = list[index];
       };
       img.addEventListener('error', () => {
         failed.add(list[index]);
-        show(1);
+        show(direction);
       });
       if (img.complete && img.naturalWidth === 0) img.dispatchEvent(new Event('error'));
       artwork.querySelector('.artwork-arrow--prev')?.addEventListener('click', () => show(-1));

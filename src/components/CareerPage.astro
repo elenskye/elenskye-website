@@ -1,0 +1,35 @@
+---
+import { getCollection, render } from 'astro:content';
+import { missingEntryNotice, requireEntry } from '../lib/require-entry';
+import CareerCv from './CareerCv.astro';
+import PageShell from './PageShell.astro';
+import { pageCopy, type Locale } from '../data/site';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const page = pageCopy[locale].career;
+const [rawEntry] = await getCollection('career', (item) => item.data.language === locale);
+// Survives the dev-server content re-sync that follows every content save.
+const entry = requireEntry(rawEntry, 'career', locale);
+const Extra = entry ? (await render(entry)).Content : undefined;
+const summary = entry?.data.summary.trim() || page.description;
+const title = locale === 'zh' ? '职业 | Elen Skye' : 'Career | Elen Skye';
+---
+
+<BaseLayout title={title} description={summary} locale={locale} pageKey="career">
+  <PageShell eyebrow={page.eyebrow} title={page.title} description={summary} variant="standard">
+    {
+      entry ? (
+        <CareerCv locale={locale} data={entry.data}>
+          <div class="cv-extra prose">{Extra && <Extra />}</div>
+        </CareerCv>
+      ) : (
+        <p class="content-resync-notice">{missingEntryNotice[locale]}</p>
+      )
+    }
+  </PageShell>
+</BaseLayout>

@@ -1,0 +1,15 @@
+/*
+  隐藏页的全部样式。全局样式，不走组件作用域：节点、歌词由脚本现造，拿不到作用域标记。
+  次序不能换：触屏、窄屏、减弱动效都靠写在后面来覆盖。
+*/
+@import './base.css';
+@import './countdown.css';
+@import './memory-stream.css';
+@import './nodes.css';
+@import './music-hint.css';
+@import './panel.css';
+@import './gate.css';
+@import './lamp.css';
+@import './letter.css';
+@import './narrow.css';
+@import './reduced-motion.css';

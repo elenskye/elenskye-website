@@ -77,7 +77,11 @@ const homeHref = locale === 'zh' ? '/' : '/en/';
     button.addEventListener('click', () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = next;
-      localStorage.setItem('theme', next);
+      try {
+        localStorage.setItem('theme', next);
+      } catch {
+        // 存不进去（浏览器禁了存储）时，切换只在当页有效。
+      }
     });
   });
 </script>

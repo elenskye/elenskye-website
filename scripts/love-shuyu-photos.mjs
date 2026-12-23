@@ -1,117 +1,125 @@
-// 把 /love-shuyu/ 时间线的原始照片压到仓库上限内。
+// 把 /love-shuyu/ 的原始照片压成网页用的 JPEG（只在本地跑，靠 macOS 自带的 sips 与 qlmanage）。
 //
-// 用法：把原图（任意文件名，扩展名 jpg/jpeg/png/heic/webp）放进
-//   public/love-shuyu/photos/_incoming/
-// 文件名以节点 ID 开头即可，例如 `03.jpeg`、`03-西湖.HEIC`。然后运行：
-//   node scripts/love-shuyu-photos.mjs
-// 输出写到 public/love-shuyu/photos/<id>.<ext>。SVG 占位图保留为可恢复备份，
-// 等站主单独审核资源删除预览后才能删除。
+//   node scripts/love-shuyu-photos.mjs nodes [原图目录]     时间线节点照片，文件名以两位节点 ID 开头（03-xx.heic）
+//   node scripts/love-shuyu-photos.mjs memories <原图目录>  照片流，按文件名排序编号，张数要和页面用的一致
 //
-// 零新增依赖：优先用系统已装的 cwebp 输出 WebP；没有就回退到 macOS 内置的
-// sips 输出 JPEG。两条路径都保留原始比例，只在需要时缩小长边。
-//
-// 这个脚本只在本地跑，不进 npm run qa，也不参与构建。
+// nodes 不写目录时读 design/incoming/love-shuyu/photos/。不裁切，原图不动；
+// 全部压好、查过才覆盖 public 里的文件，中途失败什么都不改；从不自动删除旧文件。
 
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, stat } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import { copyFile, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const run = promisify(execFile);
+const fromRoot = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url));
 
-const photosDir = fileURLToPath(new URL('../public/love-shuyu/photos/', import.meta.url));
-const incomingDir = join(photosDir, '_incoming');
+// scripts/audit-assets.mjs 的图片上限是 1.5 MB，留 5% 余量。
+const targetBytes = Math.floor(1.5 * 1024 * 1024 * 0.95);
+const accepted = new Set(['.heic', '.heif', '.jpg', '.jpeg', '.png', '.webp']);
 
-// 和 scripts/audit-assets.mjs 的图片上限保持一致。留 5% 余量，避免卡在边界上。
-const maxBytes = 1.5 * 1024 * 1024;
-const targetBytes = Math.floor(maxBytes * 0.95);
+const steps = (longEdges, qualities) =>
+  longEdges.flatMap((longEdge) => qualities.map((quality) => ({ longEdge, quality })));
 
-// 逐档缩小长边并降质量，直到进入预算。
-const longEdgeSteps = [2560, 2048, 1600, 1280, 1024];
-const qualitySteps = [82, 74, 66, 58, 50];
+const modes = {
+  nodes: {
+    source: 'design/incoming/love-shuyu/photos/',
+    output: 'public/love-shuyu/photos/',
+    steps: steps([2560, 2048, 1600, 1280, 1024], [82, 74, 66, 58, 50]),
+    id: (name) => basename(name, extname(name)).split(/[-_ ]/)[0],
+  },
+  memories: {
+    output: 'public/love-shuyu/memories/',
+    steps: [
+      { longEdge: 1280, quality: 76 },
+      { longEdge: 1280, quality: 68 },
+      { longEdge: 1100, quality: 64 },
+      { longEdge: 960, quality: 60 },
+    ],
+    id: (_, index) => String(index + 1).padStart(2, '0'),
+  },
+};
 
-const has = async (command) => {
-  try {
-    await run('which', [command]);
-    return true;
-  } catch {
-    return false;
+const fail = (message) => {
+  throw new Error(message);
+};
+
+const inspect = async (path) => {
+  const { stdout } = await run('sips', ['-g', 'format', '-g', 'pixelWidth', '-g', 'pixelHeight', path]);
+  const value = (name) => stdout.match(new RegExp(`${name}:\\s*(\\S+)`))?.[1] ?? '';
+  return { format: value('format'), width: Number(value('pixelWidth')), height: Number(value('pixelHeight')) };
+};
+
+const encode = async (source, destination, candidates) => {
+  for (const { longEdge, quality } of candidates) {
+    await run('sips', [
+      '-s', 'format', 'jpeg',
+      '-s', 'formatOptions', String(quality),
+      '--resampleHeightWidthMax', String(longEdge),
+      source,
+      '--out', destination,
+    ]);
+    const { size } = await stat(destination);
+    if (size > targetBytes) continue;
+
+    const { format, width, height } = await inspect(destination);
+    if (format !== 'jpeg' || !(width > 0 && height > 0) || Math.max(width, height) > longEdge) {
+      fail(`${basename(source)}：压出来的文件不对（${format} ${width}×${height}）。`);
+    }
+    return { width, height, size, quality };
   }
-};
-
-const encodeWebp = async (source, destination, longEdge, quality) => {
-  await run('cwebp', ['-quiet', '-q', String(quality), '-resize', String(longEdge), '0', source, '-o', destination]);
-};
-
-const encodeJpeg = async (source, destination, longEdge, quality) => {
-  // sips 的 --resampleHeightWidthMax 按长边等比缩放，不裁切。
-  await run('sips', [
-    '-s', 'format', 'jpeg',
-    '-s', 'formatOptions', String(quality),
-    '--resampleHeightWidthMax', String(longEdge),
-    source,
-    '--out', destination,
-  ]);
+  return fail(`${basename(source)}：压到最低档仍超过 1.5 MB，请先手工缩小原图。`);
 };
 
 const main = async () => {
-  await mkdir(incomingDir, { recursive: true });
-
-  const entries = (await readdir(incomingDir)).filter((name) => !name.startsWith('.'));
-  if (entries.length === 0) {
-    console.log(`没有待处理的照片。把原图放进 ${incomingDir} 后再运行。`);
-    return;
+  const [name, directory] = process.argv.slice(2);
+  const mode = modes[name];
+  if (!mode || !(directory || mode.source)) {
+    fail('用法：node scripts/love-shuyu-photos.mjs nodes [原图目录] | memories <原图目录>');
   }
 
-  const useWebp = await has('cwebp');
-  const useSips = await has('sips');
-  if (!useWebp && !useSips) {
-    console.error('找不到 cwebp，也找不到 sips；无法压缩。请先安装 cwebp（brew install webp）。');
-    process.exitCode = 1;
-    return;
+  const sourceDir = directory ? resolve(directory) : fromRoot(mode.source);
+  const outputDir = fromRoot(mode.output);
+  const jobs = (await readdir(sourceDir))
+    .filter((file) => !file.startsWith('.') && accepted.has(extname(file).toLowerCase()))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }))
+    .map((file, index) => ({ file, id: mode.id(file, index) }));
+
+  if (jobs.length === 0) fail(`${sourceDir} 里没有可处理的照片。`);
+  const badName = jobs.find(({ id }) => !/^\d{2}$/.test(id));
+  if (badName) fail(`${badName.file}：文件名必须以两位节点 ID 开头，例如 03.jpeg。`);
+  if (new Set(jobs.map(({ id }) => id)).size !== jobs.length) fail('有两张照片用了同一个节点 ID。');
+  if (name === 'memories') {
+    const current = (await readdir(outputDir)).filter((file) => file.endsWith('.jpg')).length;
+    if (jobs.length !== current) {
+      fail(`页面固定用 ${current} 张，这里有 ${jobs.length} 张；要换张数，先改 MemoryStream.astro。`);
+    }
   }
 
-  const extension = useWebp ? '.webp' : '.jpg';
-  console.log(`编码器：${useWebp ? 'cwebp → .webp' : 'sips → .jpg'}\n`);
+  const work = await mkdtemp(join(tmpdir(), 'love-shuyu-photos-'));
+  try {
+    // sips 会把部分 iPhone HDR 照片直接解成黑图，先由 Quick Look 生成方向和色调都对的 PNG。
+    const longest = Math.max(...mode.steps.map(({ longEdge }) => longEdge));
+    await run(
+      'qlmanage',
+      ['-t', '-s', String(longest), '-o', work, ...jobs.map(({ file }) => join(sourceDir, file))],
+      { maxBuffer: 16 * 1024 * 1024 },
+    );
 
-  for (const name of entries.sort()) {
-    const source = join(incomingDir, name);
-    const id = basename(name, extname(name)).split(/[-_ ]/)[0];
-    if (!/^\d{2}$/.test(id)) {
-      console.error(`跳过 ${name}：文件名必须以两位节点 ID 开头，例如 03.jpeg`);
-      process.exitCode = 1;
-      continue;
+    for (const { file, id } of jobs) {
+      const { width, height, size, quality } = await encode(join(work, `${file}.png`), join(work, `${id}.jpg`), mode.steps);
+      console.log(`${id}.jpg  ←  ${file}  ${width}×${height}  ${Math.round(size / 1024)} KB  Q${quality}`);
     }
-
-    const destination = join(photosDir, `${id}${extension}`);
-    let written = null;
-
-    // longEdge 外层、quality 内层：优先保住尺寸，不够再降质量。
-    outer: for (const longEdge of longEdgeSteps) {
-      for (const quality of qualitySteps) {
-        if (useWebp) await encodeWebp(source, destination, longEdge, quality);
-        else await encodeJpeg(source, destination, longEdge, quality);
-
-        const { size } = await stat(destination);
-        if (size <= targetBytes) {
-          written = { longEdge, quality, size };
-          break outer;
-        }
-      }
-    }
-
-    if (!written) {
-      console.error(`${name}：压到最低档仍超过 1.5 MB，请先手工缩小原图。`);
-      process.exitCode = 1;
-      continue;
-    }
-
-    const mb = (written.size / 1024 / 1024).toFixed(2);
-    console.log(`${id}  ←  ${name}   ${mb} MB   长边 ${written.longEdge}  质量 ${written.quality}`);
+    for (const { id } of jobs) await copyFile(join(work, `${id}.jpg`), join(outputDir, `${id}.jpg`));
+  } finally {
+    await rm(work, { recursive: true, force: true });
   }
-
-  console.log('\n完成。记得把 src/data/love-shuyu-timeline.ts 里对应节点的 photo 扩展名改成 ' + extension);
+  console.log(`\n${jobs.length} 张已写入 ${mode.output}`);
 };
 
-await main();
+await main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

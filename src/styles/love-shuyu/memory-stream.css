@@ -1,0 +1,301 @@
+/*
+  方案一 + 方案四：双轨仍保持紧贴与反向流动，四边用星雾溶掉区域感；照片
+  在纵向错相轻漂，前景星屑与背后的 WebGL 银河夹出空间纵深。
+*/
+#memory-stream {
+  --memory-reveal: 0;
+  --memory-rise: 18px;
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: calc(var(--chrome-bottom, 0px) + max(18px, env(safe-area-inset-bottom)));
+  left: 0;
+  display: grid;
+  gap: 2px;
+  overflow: hidden;
+  padding: 3px 0;
+  isolation: isolate;
+  opacity: var(--memory-reveal);
+  pointer-events: none;
+  transform: translate3d(0, var(--memory-rise), 0);
+  transition: opacity 280ms ease-out, transform 420ms cubic-bezier(0.22, 0.61, 0.24, 1);
+  mask-image:
+    linear-gradient(90deg, transparent 0%, #000 5%, #000 95%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  mask-composite: intersect;
+  -webkit-mask-image:
+    linear-gradient(90deg, transparent 0%, #000 5%, #000 95%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  -webkit-mask-composite: source-in;
+}
+
+/* 青金细线保留，但压低亮度并一起溶入四边，不再读成生硬矩形框。 */
+#memory-stream::before {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  padding: 1px;
+  content: '';
+  pointer-events: none;
+  background: linear-gradient(112deg, #7fe8d2 0%, #ffd9a0 24%, #7fe8d2 50%, #ffd9a0 76%, #7fe8d2 100%);
+  background-size: 320% 320%;
+  /*
+    只留 1px 描边环：两层遮罩相减（内层贴 content-box、外层贴 border-box），
+    差集正好是那圈 padding。
+
+    **必须写成 mask-image / mask-clip 这样的长写法，绝不能用 `mask:` 简写。**
+    `mask` 是简写，会把 mask-composite 重置回初始值 `add`；生产构建的 CSS
+    压缩器会把重复的 `mask` / `-webkit-mask` 合并成一条并挪到 composite
+    之后，于是 composite 被重置成 add、两层遮罩相加铺满整块，0.48 的青金
+    渐变直接糊在 42 张照片上（dev 不压缩所以看不出来，只有生产构建会犯）。
+    长写法之间不会互相重置，同一条规则里的四边遮罩就是这么活下来的。
+  */
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-clip: content-box, border-box;
+  mask-composite: exclude;
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  -webkit-mask-clip: content-box, border-box;
+  -webkit-mask-composite: xor;
+  opacity: 0.48;
+  animation: memory-line-flow-x 5.4s linear infinite;
+  animation-play-state: paused;
+}
+
+/* 两层之间同样只留一根青金流动线。 */
+#memory-stream::after {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 1px;
+  content: '';
+  pointer-events: none;
+  background: linear-gradient(90deg, #7fe8d2 0%, #ffd9a0 28%, #7fe8d2 52%, #ffd9a0 78%, #7fe8d2 100%);
+  background-size: 300% 100%;
+  opacity: 0.44;
+  animation: memory-line-flow-x 4.8s linear infinite reverse;
+  animation-play-state: paused;
+}
+
+.memory-lane {
+  position: relative;
+  z-index: 1;
+  height: clamp(84px, 13vh, 124px);
+  min-width: 0;
+  overflow: hidden;
+  animation: memory-lane-drift-a 16s ease-in-out infinite alternate;
+  animation-play-state: paused;
+  will-change: translate;
+}
+
+.memory-lane-2 {
+  animation-name: memory-lane-drift-b;
+  animation-duration: 19s;
+}
+
+.memory-track {
+  display: flex;
+  height: 100%;
+  width: max-content;
+  animation: memory-flow-left 46s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.memory-lane-2 .memory-track {
+  animation-name: memory-flow-right;
+  animation-duration: 54s;
+}
+
+#memory-stream.is-active .memory-track,
+#memory-stream.is-active .memory-lane,
+#memory-stream.is-active .memory-glint,
+#memory-stream.is-active::before,
+#memory-stream.is-active::after,
+#memory-stream.is-active .memory-cell::after {
+  animation-play-state: running;
+}
+
+.memory-sequence {
+  display: flex;
+  flex: none;
+  height: 100%;
+  align-items: center;
+  gap: 0;
+}
+
+.memory-cell {
+  position: relative;
+  display: flex;
+  height: 100%;
+  flex: none;
+  padding-right: 2px;
+}
+
+/* 极轻的青金色雾面统一照片与银河色域，不改动源图本身。 */
+.memory-cell::before {
+  position: absolute;
+  z-index: 1;
+  inset: 0 2px 0 0;
+  content: '';
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 18% 16%, rgba(127, 232, 210, 0.1), transparent 42%),
+    radial-gradient(circle at 82% 84%, rgba(255, 217, 160, 0.08), transparent 44%);
+  mix-blend-mode: soft-light;
+}
+
+/* 相邻照片的 1px 内分隔线，颜色沿竖向流动；没有独立照片边框。 */
+.memory-cell::after {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  content: '';
+  pointer-events: none;
+  background: linear-gradient(180deg, #7fe8d2 0%, #ffd9a0 32%, #7fe8d2 58%, #ffd9a0 84%, #7fe8d2 100%);
+  background-size: 100% 280%;
+  opacity: 0.5;
+  animation: memory-line-flow-y 4.2s linear var(--line-delay) infinite;
+  animation-play-state: paused;
+}
+
+.memory-photo {
+  display: block;
+  width: auto;
+  height: 100%;
+  flex: none;
+  max-width: none;
+  object-fit: contain;
+  opacity: 0.88;
+  filter: saturate(0.86) contrast(0.94) brightness(0.92) sepia(0.035);
+}
+
+/* 照片前方掠过的稀疏星屑；主体星场仍由背后的 WebGL 银河承担。 */
+.memory-foreground {
+  position: absolute;
+  z-index: 5;
+  inset: -6px 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.memory-glint {
+  position: absolute;
+  top: var(--glint-top);
+  left: var(--glint-left);
+  width: var(--glint-size);
+  height: var(--glint-size);
+  border-radius: 50%;
+  background: currentColor;
+  color: rgba(127, 232, 210, 0.78);
+  opacity: 0;
+  box-shadow: 0 0 9px currentColor;
+  animation: memory-glint-drift var(--glint-duration) ease-in-out var(--glint-delay) infinite;
+  animation-play-state: paused;
+}
+
+.memory-glint.is-warm {
+  color: rgba(255, 217, 160, 0.74);
+}
+
+.memory-glint.is-star {
+  border-radius: 0;
+  background: transparent;
+}
+
+.memory-glint.is-star::before,
+.memory-glint.is-star::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  content: '';
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+  transform: translate(-50%, -50%);
+}
+
+.memory-glint.is-star::before {
+  width: 1px;
+  height: 100%;
+}
+
+.memory-glint.is-star::after {
+  width: 100%;
+  height: 1px;
+}
+
+@keyframes memory-line-flow-x {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 300% 50%;
+  }
+}
+
+@keyframes memory-line-flow-y {
+  from {
+    background-position: 50% 0%;
+  }
+  to {
+    background-position: 50% 280%;
+  }
+}
+
+@keyframes memory-flow-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes memory-flow-right {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes memory-lane-drift-a {
+  from {
+    translate: 0 -2px;
+  }
+  to {
+    translate: 0 2px;
+  }
+}
+
+@keyframes memory-lane-drift-b {
+  from {
+    translate: 0 2px;
+  }
+  to {
+    translate: 0 -3px;
+  }
+}
+
+@keyframes memory-glint-drift {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.72);
+  }
+  24% {
+    opacity: 0.46;
+  }
+  68% {
+    opacity: 0.2;
+  }
+  84% {
+    opacity: 0.36;
+    transform: translate3d(var(--glint-drift), -5px, 0) scale(1);
+  }
+}

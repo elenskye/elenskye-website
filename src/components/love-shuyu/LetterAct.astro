@@ -1,0 +1,215 @@
+---
+import { copy } from '../../data/love-shuyu-copy';
+
+// ---------------------------------------------------------------------------
+// 双栏中缝上的白描小花。
+//
+// 花不能画进那条分隔线的 SVG 里：那个 SVG 用 preserveAspectRatio="none" 被纵向
+// 拉到整页高，任何画在里面的东西都会被压扁。所以每朵花各自是一张正常比例的
+// 小图，按百分比挂在中缝上，`--shift` 控制它落在线的左边还是右边。
+//
+// 手绘感全靠「不对称」：五瓣的两侧控制点不同、每瓣角度带抖动、每朵整体再转一个
+// 零头角度。完全对称的花瓣会立刻读成一个图标。
+// ---------------------------------------------------------------------------
+const PETAL_SHAPES = [
+  'M0 0C-5.2 -3.6 -6.6 -10.2 -0.7 -14.2C5.6 -10.8 5 -3.8 0 0Z',
+  'M0 0C-4.6 -4.2 -6 -11 0.5 -13.6C6.1 -10.2 4.4 -3.4 0 0Z',
+  'M0 0C-5.7 -3.2 -7.1 -9.6 -0.3 -13.4C5.1 -11.4 5.3 -4.2 0 0Z',
+];
+
+const makePetals = (seed: number, count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    d: PETAL_SHAPES[(index + seed) % PETAL_SHAPES.length],
+    // 抖动是确定的（不用随机数），刷新时花不会跳。
+    // seed 的系数不能是 13：那样 `% 13` 会把它整除掉，五朵花的角度就全一样了。
+    transform: `rotate(${((index * 360) / count + ((index * 37 + seed * 5) % 13) - 6).toFixed(1)})`,
+  }));
+
+// 花心的几根蕊。短、乱、不等长。
+const STAMENS = [
+  'M-1.5 -2L-4.6 -7M0.3 -2.6L1 -8M2.4 -1.5L6.2 -5M-2.4 1.1L-6.6 3',
+  'M-1.3 -2.4L-3.4 -7.6M1.3 -2.4L3.1 -7.1M2.5 0.9L6.9 2.1M-2 1.7L-5.6 4.6',
+];
+
+// 信纸上那朵干花复用同一套花瓣，换一组抖动种子，免得和中缝的某一朵撞脸。
+const pressedPetals = makePetals(3, 5);
+
+// 花直接**串在中缝那条线上**：线从花心背后穿过去，叶与花苞就从线上生出来。
+// 花若偏在一侧、另画花枝去够线，枝要么被花瓣盖住，要么把花推到正文上。
+const seamBlooms = [
+  {
+    at: '13%',
+    shift: -3,
+    spin: -8,
+    scale: 1,
+    leaves: ['translate(1.6 10.6) rotate(24)'],
+    buds: ['translate(-1.2 -17) rotate(-14) scale(0.9)'],
+    petals: makePetals(0, 5),
+    stamen: STAMENS[0],
+  },
+  {
+    at: '31%',
+    shift: 2,
+    spin: 12,
+    scale: 0.62,
+    leaves: ['translate(-1.4 10.2) rotate(156)'],
+    buds: [],
+    petals: makePetals(1, 5),
+    stamen: STAMENS[1],
+  },
+  {
+    at: '52%',
+    shift: -2,
+    spin: 6,
+    scale: 0.86,
+    leaves: ['translate(-1.6 10.4) rotate(156)', 'translate(2.4 14.2) rotate(30) scale(0.72)'],
+    buds: ['translate(1 -17.4) rotate(16) scale(0.86)'],
+    petals: makePetals(2, 5),
+    stamen: STAMENS[0],
+  },
+  {
+    at: '71%',
+    shift: 3,
+    spin: -14,
+    scale: 0.55,
+    leaves: ['translate(1.2 10.2) rotate(26)'],
+    buds: [],
+    petals: makePetals(0, 5),
+    stamen: STAMENS[1],
+  },
+  {
+    at: '88%',
+    shift: -2,
+    spin: 10,
+    scale: 0.95,
+    leaves: ['translate(-1.4 10.8) rotate(154)'],
+    buds: ['translate(1.4 -17) rotate(18) scale(0.82)'],
+    petals: makePetals(1, 5),
+    stamen: STAMENS[0],
+  },
+];
+---
+
+{/* 祝福页第二幕：信 */}
+{/* 信纸铺满整屏。桌面两栏、移动端单栏，页数由 wish.ts 按多栏排版算出。 */}
+<section id="wish-act-two" hidden>
+  <article class="letter">
+    {/* 青色浸染。三片青晕自己极慢地在纸上游走，其余暖色片是静止的底。 */}
+    <div class="letter-stain" aria-hidden="true">
+      <span class="stain-drift stain-drift-a"></span>
+      <span class="stain-drift stain-drift-b"></span>
+      <span class="stain-drift stain-drift-c"></span>
+    </div>
+
+    {/*
+      夹在信里的一朵干花。与中缝那五朵同一套画法，只是填了淡青、
+      压得更扁（`scaleY`）——干花是被压过的，正圆的花读不出「夹了很久」。
+      画在正文之前，所以它永远在字的**下面**，落款压过来也只是透出来。
+    */}
+    <svg class="letter-pressed" viewBox="-26 -26 52 52" aria-hidden="true" focusable="false">
+      <g transform="rotate(-13) scale(1 0.86)">
+        <path class="pressed-leaf" d="M-2 11C3.4 8.2 10 9 13 13.6C8.4 16.6 1.2 15.8 -2 11Z" />
+        {pressedPetals.map((petal) => (
+          <path class="pressed-petal" d={petal.d} transform={petal.transform} />
+        ))}
+        <circle class="pressed-heart" cx="0" cy="0" r="2.4" />
+      </g>
+    </svg>
+
+    {/* 对折过一次的折痕：上缘提亮、正中一线压暗，只靠纸面本身。 */}
+    <span class="letter-fold" aria-hidden="true"></span>
+
+    <svg class="letter-frost" aria-hidden="true" focusable="false">
+      <rect width="100%" height="100%" filter="url(#paper-frost)" />
+    </svg>
+
+    {/*
+      双栏中缝：一条弧度很小的手绘曲线，外加几朵同色调的白描小花。
+      线走 preserveAspectRatio="none" 被纵向拉满，花**绝不能**画在同一
+      个 SVG 里——那个拉伸会把花压成扁片。花各自成图、按百分比挂在中缝上。
+    */}
+    <div id="letter-seam" aria-hidden="true" hidden>
+      <svg id="letter-divider" viewBox="0 0 12 1000" preserveAspectRatio="none">
+        <path
+          class="divider-echo"
+          d="M6 0C8.4 88 3.6 176 6.4 268S8.9 420 5.4 522S3.1 662 7 762S8.4 902 6 1000"
+        />
+        <path d="M6 0C8.4 88 3.6 176 6.4 268S8.9 420 5.4 522S3.1 662 7 762S8.4 902 6 1000" />
+      </svg>
+
+      {seamBlooms.map((bloom) => (
+        <svg
+          class="seam-bloom"
+          viewBox="-26 -26 52 52"
+          style={`--at:${bloom.at}; --shift:${bloom.shift}px; --spin:${bloom.spin}deg; --scale:${bloom.scale}`}
+          focusable="false"
+        >
+          {/*
+            叶与花苞贴着中缝那条线生出来，短柄的那一头一直伸进花瓣圈里，
+            看起来才是从线上长的，而不是浮在旁边的两片图形。
+          */}
+          {bloom.leaves.map((leaf) => (
+            <g transform={leaf}>
+              <path class="bloom-leaf" d="M0 0C5.4 -2.8 12 -1.8 15 2.8C10.4 5.8 3.2 4.8 0 0Z" />
+              <path class="bloom-vein" d="M1.6 0.8C5.6 1.2 10 1.9 13.6 2.8" />
+            </g>
+          ))}
+          {bloom.buds.map((bud) => (
+            <g transform={bud}>
+              <path class="bloom-bud" d="M0 0C-3.6 -3 -4.2 -8.2 0 -10.4C4.4 -8 3.4 -2.8 0 0Z" />
+              <path class="bloom-vein" d="M0 0.6L0.8 7.4" />
+            </g>
+          ))}
+          {/*
+            五瓣。每瓣的两侧控制点不对称、角度带 ±6° 的抖动，
+            对称的五瓣会立刻读成图标而不是随手画上去的花。
+          */}
+          {bloom.petals.map((petal) => (
+            <path class="bloom-petal" d={petal.d} transform={petal.transform} />
+          ))}
+          <circle class="bloom-heart" cx="0" cy="0" r="2.6" />
+          <path class="bloom-stamen" d={bloom.stamen} />
+        </svg>
+      ))}
+    </div>
+
+    <div class="letter-viewport">
+      <div class="letter-body" id="letter-body">
+        <p class="wish-salutation">{copy.wishSalutation}</p>
+        {copy.wishParagraphs.map((line) => <p class="wish-line">{line}</p>)}
+        <p class="wish-sign">{copy.wishSignature.join('\n')}</p>
+
+        {/* 信末的银河印记：微微呼吸，点它回到主界面。分好页、翻到它那一页才可聚焦。 */}
+        <button type="button" id="postcard-back-button" tabindex="-1" aria-label={copy.backToSky}>
+          <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+            <defs>
+              <linearGradient id="letter-galaxy-gradient" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop class="back-star-stop back-star-stop-cold" offset="0%"></stop>
+                <stop class="back-star-stop back-star-stop-teal" offset="48%"></stop>
+                <stop class="back-star-stop back-star-stop-warm" offset="100%"></stop>
+              </linearGradient>
+            </defs>
+            <path
+              fill="url(#letter-galaxy-gradient)"
+              d="M12 0C13.1 7.7 16.3 10.9 24 12C16.3 13.1 13.1 16.3 12 24C10.9 16.3 7.7 13.1 0 12C7.7 10.9 10.9 7.7 12 0Z"
+            />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    {/*
+      两个折角：右下角通向下一页、左下角通向上一页，各自只在真的
+      还有那一页时才出现。左下角就是右下角整个镜像过去的，
+      连掀起的角度都跟着翻，所以两个共用同一套样式。
+    */}
+    <button type="button" id="letter-turn-prev" aria-label={copy.turnPagePrev} hidden>
+      <span class="dogear-under" aria-hidden="true"></span>
+      <span class="dogear-flap" aria-hidden="true"></span>
+    </button>
+    <button type="button" id="letter-turn" aria-label={copy.turnPage} hidden>
+      <span class="dogear-under" aria-hidden="true"></span>
+      <span class="dogear-flap" aria-hidden="true"></span>
+    </button>
+  </article>
+</section>

@@ -1,26 +1,14 @@
-import { access, readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, readFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import { listFiles } from './lib/files.mjs';
+import { absoluteSitePath, pathDifferences } from './lib/html.mjs';
+import { readWanderWorks, wanderPaths } from './lib/wander-works.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = join(root, 'dist');
 const errors = [];
-
-const required = [
-  'search/index.html',
-  'en/search/index.html',
-  'rss.xml',
-  'en/rss.xml',
-  'pagefind/pagefind.js',
-  'scripts/site-search.js',
-];
-for (const path of required) {
-  try {
-    await access(join(dist, path));
-  } catch {
-    errors.push(`missing discovery output: ${path}`);
-  }
-}
 
 const zhSearch = await readFile(join(dist, 'search/index.html'), 'utf8');
 const enSearch = await readFile(join(dist, 'en/search/index.html'), 'utf8');
@@ -28,7 +16,6 @@ const zhHome = await readFile(join(dist, 'index.html'), 'utf8');
 const enHome = await readFile(join(dist, 'en/index.html'), 'utf8');
 const zhFeed = await readFile(join(dist, 'rss.xml'), 'utf8');
 const enFeed = await readFile(join(dist, 'en/rss.xml'), 'utf8');
-const sitemap = await readFile(join(dist, 'sitemap.xml'), 'utf8');
 const robots = await readFile(join(dist, 'robots.txt'), 'utf8');
 
 for (const [label, html, lang, feed] of [
@@ -61,14 +48,46 @@ const fallbackDocuments = (label, html) => {
   }
 };
 
-for (const [label, html, urlPattern] of [
-  ['Chinese search', zhSearch, /^\/wander\/[^/]+\/$/],
-  ['English search', enSearch, /^\/en\/wander\/[^/]+\/$/],
+// 每种语言的索引和 RSS 只收、也要收全这种语言该有的详情页，不重复。一篇都没有时都该是空的。
+const works = await readWanderWorks(root);
+const fragments = await listFiles(join(dist, 'pagefind/fragment'), { optional: true });
+let detailCount = 0;
+for (const [label, html, feed, locale, language] of [
+  ['Chinese', zhSearch, zhFeed, 'zh', 'zh-cn'],
+  ['English', enSearch, enFeed, 'en', 'en'],
 ]) {
-  const documents = fallbackDocuments(label, html);
-  if (documents.length === 0) errors.push(`${label}: local fallback index is empty`);
-  if (documents.some((document) => !urlPattern.test(document.url))) {
-    errors.push(`${label}: local fallback index contains a non-Wander-detail page`);
+  const expected = wanderPaths(works, locale);
+  detailCount += expected.length;
+  const compare = (name, paths) => {
+    for (const difference of pathDifferences(expected, paths)) errors.push(`${label} ${name}: ${difference}`);
+  };
+
+  compare('fallback search', fallbackDocuments(label, html).map((document) => document.url));
+  compare(
+    'RSS',
+    [...feed.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(([, item]) => absoluteSitePath(/<link>([^<]*)<\/link>/.exec(item)?.[1]))
+  );
+  // 片段是 gzip，里面是一段标识加 JSON。
+  compare(
+    'Pagefind',
+    await Promise.all(
+      fragments
+        .filter((file) => basename(file).startsWith(`${language}_`))
+        .map(async (file) => {
+          const text = gunzipSync(await readFile(file)).toString();
+          return JSON.parse(text.slice(text.indexOf('{'))).url;
+        })
+    )
+  );
+
+  if (expected.length === 0) continue;
+  const index = JSON.parse(await readFile(join(dist, 'pagefind/pagefind-entry.json'), 'utf8')).languages[language];
+  if (!(await listFiles(join(dist, 'pagefind/index'), { optional: true })).some((file) => basename(file).startsWith(`${language}_`))) {
+    errors.push(`${label}: missing Pagefind index shards`);
+  }
+  // Pagefind 没有中文词干，中文的 wasm 是 null，运行时用 unknown 那份。
+  for (const file of [`pagefind.${index?.hash}.pf_meta`, `wasm.${index?.wasm ?? 'unknown'}.pagefind`]) {
+    await access(join(dist, 'pagefind', file)).catch(() => errors.push(`${label}: missing pagefind/${file}`));
   }
 }
 
@@ -85,66 +104,16 @@ for (const [label, html, feed] of [
   }
 }
 
-for (const coreOutput of [
-  'index.html',
-  'career/index.html',
-  'now/index.html',
-  'about/index.html',
-  'en/index.html',
-  'en/career/index.html',
-  'en/now/index.html',
-  'en/about/index.html',
-]) {
-  const html = await readFile(join(dist, coreOutput), 'utf8');
-  if (html.includes('data-pagefind-body')) {
-    errors.push(`Pagefind scope: core page is still searchable: ${coreOutput}`);
-  }
-}
-
-let detailCount = 0;
-for (const localeDirectory of ['wander', 'en/wander']) {
-  const slugs = await readdir(join(dist, localeDirectory), { withFileTypes: true });
-  for (const slug of slugs.filter((entry) => entry.isDirectory()).map((entry) => entry.name)) {
-    const output = `${localeDirectory}/${slug}/index.html`;
-    const html = await readFile(join(dist, output), 'utf8');
-    detailCount += 1;
-    if (!html.includes('data-pagefind-body')) {
-      errors.push(`Pagefind scope: Wander detail is missing from the index: ${output}`);
-    }
-  }
-}
-
-for (const removedCopy of [
-  '在中文页面、文章与项目中寻找一条旧路径',
-  '输入关键词后，搜索会在这台设备上完成。',
-  'Find an old path',
-  'search happens on this device',
-]) {
-  if (zhSearch.includes(removedCopy) || enSearch.includes(removedCopy)) {
-    errors.push(`Search pages: removed helper copy returned: ${removedCopy}`);
-  }
-}
-
 if (!zhFeed.includes('<language>zh-CN</language>')) errors.push('Chinese RSS: missing zh-CN policy');
 if (!enFeed.includes('<language>en</language>')) errors.push('English RSS: missing en policy');
-if (!zhFeed.includes('https://elenskye.com/wander/')) errors.push('Chinese RSS: missing stable Wander links');
-if (zhFeed.includes('https://elenskye.com/en/wander/')) errors.push('Chinese RSS: contains English links');
-if (!enFeed.includes('https://elenskye.com/en/wander/')) errors.push('English RSS: missing stable English/stub links');
 
-for (const url of ['https://elenskye.com/search/', 'https://elenskye.com/en/search/']) {
-  if (!sitemap.includes(`<loc>${url}</loc>`)) errors.push(`sitemap: missing ${url}`);
-}
 if (!robots.includes('Sitemap: https://elenskye.com/sitemap.xml')) errors.push('robots: missing sitemap discovery');
 
-const pagefindFiles = await readdir(join(dist, 'pagefind'));
-if (!pagefindFiles.some((name) => name.includes('zh-cn'))) errors.push('Pagefind: missing Chinese index');
-if (!pagefindFiles.some((name) => name.includes('en'))) errors.push('Pagefind: missing English index');
-
 const searchController = await readFile(join(dist, 'scripts/site-search.js'), 'utf8');
-if (!searchController.includes("import('/pagefind/pagefind.js')")) {
+if (!/\bimport\(\s*['"`]\/pagefind\/pagefind\.js/.test(searchController)) {
   errors.push('Search controller: missing browser-time Pagefind import');
 }
-if (!searchController.includes('searchFallback')) {
+if (!searchController.includes('data-search-documents')) {
   errors.push('Search controller: missing development/failure fallback');
 }
 

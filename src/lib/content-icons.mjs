@@ -17,7 +17,7 @@ export function localeFromPath(path = '') {
 }
 
 /** Inline icon markup; the SVG itself is aria-hidden, the wrapper carries the label. */
-export function contentIconHtml(name, locale = 'zh') {
+function contentIconHtml(name, locale = 'zh') {
   const icon = byName.get(name);
   if (!icon) return null;
   const label = icon.label[locale] ?? icon.label.zh;

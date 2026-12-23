@@ -1,6 +1,6 @@
 # `/love-shuyu/` 第三方资源
 
-本目录中的第三方资源只用于 Phase 18 隐藏页；页面运行时全部由本站自托管，不请求第三方 CDN。
+本目录中的第三方资源只用于隐藏页；页面运行时全部由本站自托管，不请求第三方 CDN。
 
 ## 生日标题字体
 
@@ -21,9 +21,6 @@
 - 网页子集由 `cn-font-split`（Apache-2.0）在本地生成：<https://www.npmjs.com/package/cn-font-split>
 - 当前引用文件：`fonts/yozai/yozai-regular.css`、`fonts/yozai/yozai-*.woff2`、`fonts/yozai/OFL.txt`、`fonts/yozai/VERSION`
 
-上一版霞鹜文楷轻便版文件仍暂存在 `fonts/files/` 与字体目录根部，但页面不再引用；
-依据项目的资源删除护栏，须经站主预览并明确确认后才能清理。
-
 ## 交互音效
 
 ### 拉灯
@@ -42,4 +39,4 @@
 - 授权：CC0 1.0
 - 网页文件：`audio/page-turn.m4a`；由原始 WAV 转为 AAC M4A
 
-原始下载文件保留在 `audio/_incoming/` 供本地复核，该目录按项目规则不进入 Git；网页只发布转码后的 `.m4a`。
+原始下载文件在 `design/incoming/love-shuyu/audio/`（不进 Git），网页只发布转码后的 `.m4a`。
